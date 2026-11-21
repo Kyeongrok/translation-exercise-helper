@@ -1,0 +1,11 @@
+# Build results
+bin/
+obj/
+publish/
+
+# Visual Studio / Rider / JetBrains
+.vs/
+.idea/
+*.user
+*.suo
+node_modules/

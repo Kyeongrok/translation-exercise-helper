@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net8.0-windows</TargetFramework>
+        <Nullable>enable</Nullable>
+        <UseWPF>true</UseWPF>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!--  WebView2 화면(PDF.js 뷰어, 에디터, 교정 화면). web/ 에서 npm run build 로 만든 결과를 그대로 싣는다.  -->
+        <Content Include="Web\**\*" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+</Project>

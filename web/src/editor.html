@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <title>번역</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #282c34; overflow: hidden; }
+    #editor { position: absolute; inset: 0; }
+    #editor .cm-editor { height: 100%; }
+    #editor .cm-scroller {
+      font-family: "D2Coding", "Sarasa Mono K", "Cascadia Mono", Consolas, "Malgun Gothic", monospace;
+      font-size: 15px;
+      line-height: 1.75;
+    }
+    #editor .cm-content { padding: 12px 0 40vh; }
+    #editor .cm-line { padding: 0 18px 0 8px; }
+    /* 커서 색: 영문은 초록, 한글 입력기가 켜지면 빨강. 호스트가 ime 메시지로 알려 준다. */
+    :root { --cursor: #7ee787; }
+    body.ime-ko { --cursor: #ff9696; }
+    #editor .cm-fat-cursor { background: var(--cursor) !important; }
+    #editor .cm-editor:not(.cm-focused) .cm-fat-cursor { background: none !important; outline-color: var(--cursor) !important; }
+    #editor .cm-cursor { border-left-color: var(--cursor) !important; }
+    #editor .cm-vim-panel { font-family: Consolas, "Malgun Gothic", monospace; font-size: 13px; padding: 2px 8px; }
+    #toast {
+      position: absolute; right: 14px; top: 10px; z-index: 10;
+      padding: 5px 12px; border-radius: 4px;
+      background: #3c4250; color: #e5e5e5;
+      font: 12px "Malgun Gothic", sans-serif;
+      opacity: 0; transition: opacity .25s; pointer-events: none;
+    }
+    #toast.show { opacity: .95; }
+    #empty {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      color: #7f848e; font: 14px "Malgun Gothic", sans-serif; text-align: center; line-height: 1.8;
+    }
+  </style>
+</head>
+<body>
+  <div id="editor"></div>
+  <div id="empty">번역할 마크다운 파일을 여세요.<br />(타이틀바의 <b>번역 파일</b>)</div>
+  <div id="toast"></div>
+  <script src="editor.js"></script>
+</body>
+</html>

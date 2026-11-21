@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="TranslationHelper.Forms/TranslationHelper.Forms.csproj" />
+  <Project Path="TranslationHelper.Main/TranslationHelper.Main.csproj" />
+  <Project Path="TranslationHelper.Support/TranslationHelper.Support.csproj" />
+  <Project Path="TranslationHelper/TranslationHelper.csproj" />
+</Solution>

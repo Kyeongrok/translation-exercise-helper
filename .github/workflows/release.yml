@@ -1,0 +1,44 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Get version from tag
+        id: version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+
+      # 실행 파일 하나(웹 화면·PDF.js 포함). .NET 8 데스크톱 런타임이 필요하다.
+      - name: Publish
+        run: >
+          dotnet publish TranslationHelper/TranslationHelper.csproj -c Release -r win-x64
+          --self-contained false -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true
+          -p:DebugType=None -p:Version=${{ steps.version.outputs.version }} -o publish
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path publish/TranslationHelper.exe -DestinationPath TranslationHelper-win-x64.zip
+
+      - name: Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${{ github.ref_name }}" TranslationHelper-win-x64.zip --title "${{ github.ref_name }}" --generate-notes

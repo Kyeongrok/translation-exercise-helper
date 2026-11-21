@@ -1,0 +1,93 @@
+# 번역 연습 도우미
+
+영어 책 PDF를 보면서 문장을 직접 번역하고, Claude에게 바로 교정받는 WPF 앱이다.
+교정은 Claude Code를 헤드리스(`claude -p`)로 불러서 받는다. 지금 로그인된 구독으로 돌아서 API 키나 추가 요금이 없다.
+
+| 칸 | 하는 일 |
+|---|---|
+| PDF | PDF.js 뷰어. 드래그한 글이 자동으로 **원문** 칸에 들어간다. 책마다 마지막 쪽을 기억한다. |
+| 번역 | CodeMirror 6 + Vim. 마크다운 파일을 그대로 열어 쓴다. |
+| 원문 | 마지막으로 드래그한 원문. 직접 고쳐도 된다. |
+| 교정 | Claude의 교정이 실시간으로 흘러나온다. 아래 입력칸에서 같은 대화로 더 물어볼 수 있다. |
+| 기록 | 지난 교정 목록. 누르면 다시 본다(오른쪽 클릭으로 삭제). |
+
+칸은 탭을 끌어서 옮기거나, 합치거나, 창 밖으로 빼서 따로 띄울 수 있다. 배치는 닫을 때 저장되고, **배치 초기화**로 처음 모양으로 돌아간다.
+
+## 내려받기
+
+[Releases](https://github.com/Kyeongrok/translation-exercise-helper/releases/latest)에서 `TranslationHelper-win-x64.zip`을 받아 압축을 풀고 `TranslationHelper.exe`를 실행한다.
+
+필요한 것: Windows 10/11, [.NET 8 데스크톱 런타임](https://dotnet.microsoft.com/download/dotnet/8.0), WebView2 런타임(Windows 10/11에는 기본 설치), 로그인된 [Claude Code](https://claude.com/claude-code).
+
+## 소스에서 실행
+
+```
+dotnet build TranslationHelper.slnx
+dotnet run --project TranslationHelper/TranslationHelper.csproj
+```
+
+필요한 것: .NET 8 SDK, WebView2 런타임(Windows 10/11에는 기본 설치), Claude Code(`claude`가 PATH나 `%USERPROFILE%\.local\bin`에 있고 로그인돼 있어야 한다).
+
+## 쓰는 법
+
+1. **PDF 열기**로 책을, **번역 파일**로 번역을 쓸 `.md`를 연다(다음 실행 때 자동으로 다시 열린다).
+2. PDF에서 문장을 드래그하면 원문 칸에 들어간다. 줄 끝에서 끊긴 낱말과 줄바꿈은 이어 붙인다.
+3. 에디터에 번역을 쓰고, 그 줄에 커서를 둔 채 **Ctrl+Enter** 또는 `:check`.
+   - 보내는 범위: 커서 줄. 빈 줄에 있으면 바로 위 줄. 비주얼 모드로 고르거나 `:'<,'>check`로 여러 줄도 보낼 수 있다.
+   - 위쪽의 가장 가까운 `#` 제목과 쪽 번호가 위치 정보로 같이 간다.
+4. 교정 칸 아래에서 추가 질문(예: "orbit을 다른 말로 옮기면?")을 하면 같은 세션으로 이어진다.
+
+### 에디터 키
+
+| 키 | 동작 |
+|---|---|
+| `:w`, Ctrl+S | 저장(교정을 보낼 때도 먼저 저장한다) |
+| `:check`, `:ch`, Ctrl+Enter | 교정 받기(PDF 쪽에 초점이 있어도 Ctrl+Enter가 된다) |
+| `j` / `k` | 줄바꿈된 화면 줄 단위로 이동(`gj`/`gk`) |
+
+### 한/영 자동 전환
+
+- 노멀 모드로 나가면(Esc) 입력기를 영문으로 바꾼다. 다시 입력 모드로 들어가면 직전 입력 모드의 한/영으로 되돌린다.
+- 노멀 모드인데 한글로 키가 들어오면 그 자리에서 영문으로 바꾼다. 이때 누른 키는 한 번 더 눌러야 한다.
+- WebView2의 입력창은 다른 프로세스의 창이라서, 그 창의 기본 IME 창에 `WM_IME_CONTROL`을 보내는 방식으로 바꾼다(`Main/Input/ImeSwitcher.cs`).
+
+### 다른 편집기와 같이 쓸 때
+
+창으로 돌아올 때 번역 파일이 다른 곳(Zed 등)에서 바뀌었으면 다시 불러온다. 이 앱에서 저장 안 한 변경이 있으면 다시 불러오지 않고 경고만 띄운다.
+
+## 설정 폴더 (`%AppData%\TranslationHelper`)
+
+타이틀바의 **설정 폴더** 버튼으로 연다.
+
+| 파일 | 내용 |
+|---|---|
+| `tutor-prompt.md` | 튜터 지시문(시스템 프롬프트). 교정 형식을 바꾸고 싶으면 이 파일을 고친다. 지우면 기본값으로 다시 만든다. |
+| `history.json` | 교정 기록 |
+| `settings.json` | 마지막으로 연 파일, 모델, 창 위치. `Tutor.ClaudePath`로 claude 경로를 직접 지정할 수 있다. |
+| `layout.xml` | 칸 배치 |
+
+claude는 `claude-work` 빈 폴더에서 도구, MCP, 사용자 설정(훅 등)을 모두 끈 채로 실행된다(`--tools "" --strict-mcp-config --setting-sources ""`).
+모델은 타이틀바에서 고른다(opus / sonnet / haiku).
+
+## 구조
+
+| 프로젝트 | 역할 |
+|---|---|
+| `TranslationHelper` | 진입점(`Starter`), Generic Host DI 설정(`App`) |
+| `TranslationHelper.Forms` | 화면(`MainWindow` + `Themes/UI/Views/MainWindow.xaml`의 AvalonDock 배치), `MainWindowViewModel`, `AppSettings` |
+| `TranslationHelper.Main` | `Hosting/WebAssetServer`: 모든 웹 화면과 PDF를 `https://app.local`로 서빙. `Panes/`: PDF·에디터·교정 WebView2 래퍼. `Tutor/`: `claude -p` 호출과 지시문. `History/`: 기록 저장. `Input/`: 한/영 전환 |
+| `TranslationHelper.Support` | 커스텀 창(`HelperWindow`). WebView2가 투명 창에서는 그려지지 않아서 `AllowsTransparency=false`로 둔다. |
+| `web/` | 에디터·교정 화면 소스(`src/`). 빌드 결과는 `TranslationHelper.Main/Web`에 커밋돼 있어서 npm 없이 `dotnet build`만으로 돈다. |
+
+웹 화면을 고쳤으면 다시 빌드한다.
+
+```
+cd web
+npm install
+npm run build
+```
+
+`TranslationHelper.Main/Web/pdfjs`는 PDF.js 6.5.438 배포본에서 `.map`, 예제 PDF, 디버거를 뺀 것이다.
+`pdfjs/web/viewer.html`에는 `<script src="pdf-bridge.js"></script>` 한 줄을 추가했다(PDF.js를 업데이트하면 다시 넣는다).
+
+개발 중에 웹 화면을 살펴보려면 F12(개발자 도구)를 쓴다. 에디터 뷰는 `window.__view`로 접근할 수 있다.
