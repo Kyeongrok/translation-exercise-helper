@@ -239,6 +239,12 @@
                         Content="설정 폴더"
                         Style="{StaticResource TitleButton}"
                         ToolTip="튜터 지시문(tutor-prompt.md), 기록(history.json), 설정이 있는 폴더" />
+                    <TextBlock
+                        Margin="10,0,0,0"
+                        VerticalAlignment="Center"
+                        FontSize="11"
+                        Foreground="#7F848E"
+                        Text="{x:Static vm:MainWindowViewModel.AppVersion}" />
                 </StackPanel>
             </Setter.Value>
         </Setter>

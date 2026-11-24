@@ -26,6 +26,12 @@ public sealed class EditorPane(WebAssetServer server) : WebPane(server)
     /// <summary>노멀 모드인데 한글 입력기로 키가 들어왔을 때.</summary>
     public event Action? ImeOffRequested;
 
+    /// <summary>빈 화면의 "파일 열기" 버튼.</summary>
+    public event Action? OpenFileRequested;
+
+    /// <summary>빈 화면의 "새로 만들기" 버튼.</summary>
+    public event Action? NewFileRequested;
+
     public void Load(string text, int line) => Post(new { type = "load", text, line });
 
     public void NotifySaved() => Post(new { type = "saved" });
@@ -86,6 +92,12 @@ public sealed class EditorPane(WebAssetServer server) : WebPane(server)
                 break;
             case "ime-off":
                 ImeOffRequested?.Invoke();
+                break;
+            case "open-file":
+                OpenFileRequested?.Invoke();
+                break;
+            case "new-file":
+                NewFileRequested?.Invoke();
                 break;
         }
     }

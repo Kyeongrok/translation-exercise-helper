@@ -22,6 +22,10 @@ public partial class MainWindowViewModel : ObservableObject
 {
     public static readonly string[] Models = ["opus", "sonnet", "haiku"];
 
+    /// <summary>타이틀바에 보이는 앱 버전(릴리즈 태그에서 온다). 예: v0.1.1</summary>
+    public static string AppVersion { get; } =
+        System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version is { } v ? $"v{v.ToString(3)}" : "";
+
     private readonly AppSettings _settings;
     private readonly PdfPane _pdf;
     private readonly EditorPane _editor;
@@ -72,6 +76,8 @@ public partial class MainWindowViewModel : ObservableObject
         _editor.DirtyChanged += dirty => IsDirty = dirty;
         _editor.ModeChanged += OnVimMode;
         _editor.ImeOffRequested += () => ImeSwitcher.SwitchToEnglish();
+        _editor.OpenFileRequested += OpenMarkdown;
+        _editor.NewFileRequested += NewMarkdown;
 
         _feedback.AskRequested += question => _ = AskAsync(question);
         _feedback.CancelRequested += Cancel;
@@ -212,6 +218,37 @@ public partial class MainWindowViewModel : ObservableObject
         if (!File.Exists(dialog.FileName))
             File.WriteAllText(dialog.FileName, "", new UTF8Encoding(false));
         LoadMarkdown(dialog.FileName);
+    }
+
+    /// <summary>새 마크다운 파일을 만들어 연다. 기본 이름은 지금 연 책 제목.</summary>
+    private void NewMarkdown()
+    {
+        if (IsDirty && MessageBox.Show("저장하지 않은 번역이 있습니다. 버리고 새 파일을 만들까요?", "번역 파일",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        var dialog = new SaveFileDialog
+        {
+            Filter = "마크다운 (*.md)|*.md|모든 파일 (*.*)|*.*",
+            Title = "새 번역 파일 만들기",
+            DefaultExt = ".md",
+            OverwritePrompt = false, // 이미 있는 파일을 고르면 지우지 않고 그대로 연다.
+            FileName = string.IsNullOrWhiteSpace(PdfTitle) ? "번역.md" : $"{PdfTitle} 번역.md",
+        };
+        if (File.Exists(_settings.LastMarkdownPath))
+            dialog.InitialDirectory = Path.GetDirectoryName(_settings.LastMarkdownPath);
+        else if (File.Exists(_settings.LastPdfPath))
+            dialog.InitialDirectory = Path.GetDirectoryName(_settings.LastPdfPath);
+        if (dialog.ShowDialog() != true)
+            return;
+
+        if (File.Exists(dialog.FileName))
+        {
+            LoadMarkdown(dialog.FileName, "이미 있는 파일이라 그대로 열었습니다");
+            return;
+        }
+        File.WriteAllText(dialog.FileName, "", new UTF8Encoding(false));
+        LoadMarkdown(dialog.FileName, "새 번역 파일을 만들었습니다");
     }
 
     private void LoadMarkdown(string path, string? toast = null)

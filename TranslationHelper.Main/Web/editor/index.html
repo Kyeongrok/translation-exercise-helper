@@ -33,11 +33,28 @@
       position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
       color: #7f848e; font: 14px "Malgun Gothic", sans-serif; text-align: center; line-height: 1.8;
     }
+    #empty .actions { margin-top: 14px; display: flex; gap: 8px; justify-content: center; }
+    #empty button {
+      padding: 5px 14px; border: 1px solid #4b5263; border-radius: 4px;
+      background: #3b4048; color: #d7dae0; font: 13px "Malgun Gothic", sans-serif; cursor: pointer;
+    }
+    #empty button:hover { background: #4b5263; }
+    #empty button.primary { background: #3d6fb6; border-color: #3d6fb6; color: #fff; }
+    #empty button.primary:hover { background: #4a7fc8; }
   </style>
 </head>
 <body>
   <div id="editor"></div>
-  <div id="empty">번역할 마크다운 파일을 여세요.<br />(타이틀바의 <b>번역 파일</b>)</div>
+  <div id="empty">
+    <div>
+      <div>번역할 마크다운 파일을 여세요.</div>
+      <div>(타이틀바의 <b>번역 파일</b>)</div>
+      <div class="actions">
+        <button id="open-file" type="button">파일 열기</button>
+        <button id="new-file" class="primary" type="button">새로 만들기</button>
+      </div>
+    </div>
+  </div>
   <div id="toast"></div>
   <script src="editor.js"></script>
 </body>

@@ -1,7 +1,8 @@
 // 번역을 쓰는 에디터. CodeMirror 6 + Vim 확장.
 // 호스트(WPF)와는 chrome.webview 메시지로만 주고받는다.
 //   호스트 → 에디터: load {text, line}, saved, focus, toast {text}, request-check, request-save, ime {korean}
-//   에디터 → 호스트: ready, save {text, line}, check {text, section, line}, mode {mode}, dirty {dirty}, ime-off
+//   에디터 → 호스트: ready, save {text, line}, check {text, section, line}, mode {mode}, dirty {dirty}, ime-off,
+//                    open-file, new-file (빈 화면의 버튼)
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from "@codemirror/view";
 import { EditorState, Prec } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -170,6 +171,10 @@ function load(text, line) {
   view.focus();
   post({ type: "mode", mode });
 }
+
+// 파일이 없을 때 보이는 빈 화면의 버튼
+document.getElementById("open-file").addEventListener("click", () => post({ type: "open-file" }));
+document.getElementById("new-file").addEventListener("click", () => post({ type: "new-file" }));
 
 // 한글 입력기가 켜진 채로 노멀 모드에서 키를 누르면(조합 중 = keyCode 229) 입력기를 끄게 한다.
 document.addEventListener("keydown", (e) => {
