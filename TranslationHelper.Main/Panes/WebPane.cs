@@ -17,6 +17,7 @@ public abstract class WebPane
     private readonly List<string> _pending = [];
     private CoreWebView2? _core;
     private bool _ready;
+    private bool _arrowKeys;
 
     protected WebPane(WebAssetServer server)
     {
@@ -38,11 +39,23 @@ public abstract class WebPane
         _core.WebMessageReceived += OnWebMessage;
         // 새로 고침하거나 다른 문서로 가면 ready 를 다시 기다린다.
         _core.NavigationStarting += (_, _) => _ready = false;
+        // 문서가 새로 뜰 때마다 ←/→ 를 오디오 이동에 쓸지 알려 준다(PDF 화면은 ready 를 안 보내므로 스크립트로 넣는다).
+        _core.DOMContentLoaded += (_, _) => PushArrowKeys();
         OnInitialized(_core);
         _core.Navigate(StartUrl);
     }
 
     protected virtual void OnInitialized(CoreWebView2 core) { }
+
+    /// <summary>true 면 이 화면에서도 ←/→ 가 오디오 앞뒤 이동, false 면 화면 원래 동작(커서 이동 등).</summary>
+    public void SetArrowKeys(bool on)
+    {
+        _arrowKeys = on;
+        PushArrowKeys();
+    }
+
+    private void PushArrowKeys()
+        => _ = _core?.ExecuteScriptAsync($"window.__arrowKeys = {(_arrowKeys ? "true" : "false")};");
 
     protected void Navigate(string url) => _core?.Navigate(url);
 
@@ -83,12 +96,29 @@ public abstract class WebPane
             return;
         }
 
+        // Ctrl+W w: 번역(에디터) 화면과 교정 화면 사이를 오간다.
+        if (type == "switch-pane")
+        {
+            SwitchPaneRequested?.Invoke();
+            return;
+        }
+
         if (type is not null)
             OnMessage(type, message);
     }
 
     /// <summary>화면 안에서 오디오 키를 눌렀을 때: "toggle"(Space), "back"(←), "forward"(→).</summary>
     public event Action<string>? MediaKeyPressed;
+
+    /// <summary>화면 안에서 Ctrl+W w 를 눌렀을 때.</summary>
+    public event Action? SwitchPaneRequested;
+
+    /// <summary>이 화면으로 키보드 초점을 옮긴다.</summary>
+    public virtual void Focus()
+    {
+        View.Focus();
+        Post(new { type = "focus" });
+    }
 
     protected abstract void OnMessage(string type, JsonElement message);
 

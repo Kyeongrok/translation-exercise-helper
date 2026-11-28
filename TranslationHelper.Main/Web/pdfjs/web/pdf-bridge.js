@@ -43,9 +43,9 @@
       e.preventDefault();
       post({ type: "check" });
     }
-    // Space: 오디오 재생/일시정지, ←/→: 앞뒤 이동(찾기 칸 등 입력칸에서는 원래대로).
+    // Space: 오디오 재생/일시정지, ←/→: 설정에서 켰을 때만 앞뒤 이동(찾기 칸 등 입력칸에서는 원래대로).
     const action = { " ": "toggle", ArrowLeft: "back", ArrowRight: "forward" }[e.key];
-    if (action && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !e.isComposing
+    if (action && (action === "toggle" || window.__arrowKeys) && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !e.isComposing
         && !e.target.closest?.("input, textarea, select, [contenteditable='true']")) {
       e.preventDefault();
       e.stopPropagation();

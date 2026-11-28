@@ -83,10 +83,30 @@ $("question").addEventListener("keydown", (e) => {
   }
 });
 
-// 질문 칸 밖에서는 Space: 오디오 재생/일시정지, ←/→: 앞뒤 이동.
+// Ctrl+W w(또는 Ctrl+W Ctrl+W): 번역(에디터) 화면으로 옮겨 간다.
+let ctrlW = false;
+document.addEventListener("keydown", (e) => {
+  if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+  if (ctrlW) {
+    ctrlW = false;
+    if (e.code === "KeyW" && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      post({ type: "switch-pane" });
+    }
+    return;
+  }
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.code === "KeyW") {
+    e.preventDefault();
+    e.stopPropagation();
+    ctrlW = true;
+  }
+}, true);
+
+// 질문 칸 밖에서는 Space: 오디오 재생/일시정지. ←/→: 설정에서 켰을 때만 앞뒤 이동.
 document.addEventListener("keydown", (e) => {
   const action = { " ": "toggle", ArrowLeft: "back", ArrowRight: "forward" }[e.key];
-  if (action && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !e.isComposing
+  if (action && (action === "toggle" || window.__arrowKeys) && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !e.isComposing
       && !e.target.closest?.("input, textarea, select, button")) {
     e.preventDefault();
     post({ type: "media", action });
@@ -96,6 +116,11 @@ document.addEventListener("keydown", (e) => {
 webview?.addEventListener("message", (e) => {
   const msg = e.data;
   switch (msg?.type) {
+    case "focus":
+      // Ctrl+W w 로 넘어오면 질문 칸에 커서를 둔다.
+      window.focus();
+      $("question")?.focus();
+      break;
     case "show":
       entry = msg.entry;
       entry.followUps = entry.followUps || [];

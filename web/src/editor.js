@@ -183,11 +183,33 @@ document.addEventListener("keydown", (e) => {
   }
 }, true);
 
-// 노멀 모드에서 Space: 오디오 재생/일시정지, ←/→: 앞뒤 이동(커서는 h/l 로 옮긴다).
+// 노멀 모드에서 Ctrl+W w(또는 Ctrl+W Ctrl+W): 교정 화면으로 옮겨 간다.
+let ctrlW = false;
+document.addEventListener("keydown", (e) => {
+  if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+  if (ctrlW) {
+    ctrlW = false;
+    if (e.code === "KeyW" && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      post({ type: "switch-pane" });
+    }
+    return;
+  }
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.code === "KeyW"
+      && mode === "normal" && view && !e.target.closest?.("input, textarea")) {
+    e.preventDefault();
+    e.stopPropagation();
+    ctrlW = true;
+  }
+}, true);
+
+// 노멀 모드에서 Space: 오디오 재생/일시정지. ←/→: 설정에서 켰을 때만 앞뒤 이동(아니면 Vim 커서 이동).
 // f<Space>, d<Space> 처럼 이어지는 키를 기다리는 중이거나 : 명령 줄 같은 입력칸에서는 Vim 에 그대로 넘긴다.
 document.addEventListener("keydown", (e) => {
   const action = { " ": "toggle", ArrowLeft: "back", ArrowRight: "forward" }[e.key];
   if (!action || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
+  if (action !== "toggle" && !window.__arrowKeys) return;
   if (mode !== "normal" || !view) return;
   if (e.target.closest?.("input, textarea")) return;
   const input = getCM(view)?.state?.vim?.inputState;

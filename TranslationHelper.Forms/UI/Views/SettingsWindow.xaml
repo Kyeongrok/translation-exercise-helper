@@ -101,6 +101,7 @@
                 <RowDefinition Height="36" />
                 <RowDefinition Height="36" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <TextBlock Text="뒤로 / 앞으로" />
@@ -148,10 +149,19 @@
                 Foreground="#9A9A9A"
                 LineHeight="19"
                 TextWrapping="Wrap">
-                <Run Text="어디서나(글자 입력 중이 아닐 때, 에디터는 노멀 모드):" />
+                <Run Text="어디서나(글자 입력 중이 아닐 때, 에디터는 노멀 모드): Space 재생/일시정지" />
                 <LineBreak />
-                <Run Text="  Space 재생/일시정지 · ←/→ 위의 '뒤로/앞으로' 초만큼 이동" />
+                <Run Text="←/→ 는 위의 '뒤로/앞으로' 초만큼 이동합니다(오디오 칸에서는 항상)." />
             </TextBlock>
+
+            <CheckBox
+                x:Name="ArrowKeysEverywhere"
+                Grid.Row="3"
+                Grid.ColumnSpan="4"
+                Margin="0,10,0,0"
+                Content="←/→ 를 다른 칸(PDF·에디터·교정)에서도 오디오 이동에 쓰기"
+                Foreground="#DDDDDD"
+                ToolTip="끄면 다른 칸에서는 ←/→ 가 원래대로(에디터 커서 이동 등) 동작합니다" />
         </Grid>
 
         <TextBlock

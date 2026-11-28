@@ -461,9 +461,11 @@ public partial class AudioPlayerViewModel : ObservableObject
     }
 
     /// <summary>설정 창에서 고친 단축키와 이동 초를 넣는다.</summary>
-    public void ApplyShortcuts(int skip, int fineSkip, string back, string forward, string fineBack, string fineForward)
+    public void ApplyShortcuts(int skip, int fineSkip, string back, string forward, string fineBack, string fineForward,
+        bool arrowKeysEverywhere)
     {
         var audio = _settings.Audio;
+        audio.ArrowKeysEverywhere = arrowKeysEverywhere;
         audio.FineSkipSeconds = Math.Clamp(fineSkip, 1, 600);
         audio.KeyBack = back;
         audio.KeyForward = forward;

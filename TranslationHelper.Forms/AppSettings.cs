@@ -97,5 +97,8 @@ public sealed class AudioSettings
     public string KeyFineBack { get; set; } = "Q";
     public string KeyFineForward { get; set; } = "W";
 
+    /// <summary>true 면 ←/→ 가 어느 칸에서나 오디오 앞뒤 이동. false 면 오디오 칸에서만(다른 칸은 원래대로 커서 이동 등).</summary>
+    public bool ArrowKeysEverywhere { get; set; }
+
     public string RepeatMode { get; set; } = "StopAfterList";
 }

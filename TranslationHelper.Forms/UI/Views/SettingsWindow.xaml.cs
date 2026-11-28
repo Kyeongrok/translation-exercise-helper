@@ -16,6 +16,7 @@ public partial class SettingsWindow : Window
         _audio = audio;
         var a = settings.Audio;
         Fill(a.KeyBack, a.KeyForward, a.KeyFineBack, a.KeyFineForward, a.SkipSeconds, a.FineSkipSeconds);
+        ArrowKeysEverywhere.IsChecked = a.ArrowKeysEverywhere;
     }
 
     private void Fill(string back, string forward, string fineBack, string fineForward, int skip, int fineSkip)
@@ -46,7 +47,7 @@ public partial class SettingsWindow : Window
             or Key.LWin or Key.RWin)
         {
             ShowError(key is Key.Space or Key.Left or Key.Right
-                ? "Space, ←/→ 는 이미 어디서나 쓰는 키라서 고를 수 없습니다."
+                ? "Space, ←/→ 는 이미 쓰고 있는 키라서 고를 수 없습니다."
                 : $"{key} 키는 쓸 수 없습니다.");
             return;
         }
@@ -58,6 +59,7 @@ public partial class SettingsWindow : Window
     {
         var d = new AudioSettings();
         Fill(d.KeyBack, d.KeyForward, d.KeyFineBack, d.KeyFineForward, d.SkipSeconds, d.FineSkipSeconds);
+        ArrowKeysEverywhere.IsChecked = d.ArrowKeysEverywhere;
         ShowError(null);
     }
 
@@ -77,7 +79,8 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        _audio.ApplyShortcuts(skip, fineSkip, keys[0], keys[1], keys[2], keys[3]);
+        _audio.ApplyShortcuts(skip, fineSkip, keys[0], keys[1], keys[2], keys[3],
+            ArrowKeysEverywhere.IsChecked == true);
         DialogResult = true;
     }
 

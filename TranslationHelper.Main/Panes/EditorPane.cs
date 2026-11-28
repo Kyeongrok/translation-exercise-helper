@@ -68,12 +68,6 @@ public sealed class EditorPane(WebAssetServer server) : WebPane(server)
         Post(new { type = "ime", korean });
     }
 
-    public void Focus()
-    {
-        View.Focus();
-        Post(new { type = "focus" });
-    }
-
     protected override void OnMessage(string type, JsonElement message)
     {
         switch (type)
