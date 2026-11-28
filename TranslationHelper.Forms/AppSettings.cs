@@ -23,6 +23,9 @@ public sealed class AppSettings
 
     public TutorOptions Tutor { get; set; } = new() { Model = "opus" };
 
+    /// <summary>오디오북 플레이어: 재생목록, 마지막 곡과 곡별 들은 위치, 음량, 속도.</summary>
+    public AudioSettings Audio { get; set; } = new();
+
     public double WindowLeft { get; set; } = double.NaN;
     public double WindowTop { get; set; } = double.NaN;
     public double WindowWidth { get; set; } = 1600;
@@ -40,6 +43,9 @@ public sealed class AppSettings
                 {
                     loaded.MarkdownLines ??= [];
                     loaded.Tutor ??= new TutorOptions();
+                    loaded.Audio ??= new AudioSettings();
+                    loaded.Audio.Playlist ??= [];
+                    loaded.Audio.Positions ??= [];
                     return loaded;
                 }
             }
@@ -63,4 +69,33 @@ public sealed class AppSettings
             // 저장 실패는 무시(이번 실행에만 적용된다).
         }
     }
+}
+
+public sealed class AudioSettings
+{
+    public List<string> Playlist { get; set; } = [];
+
+    /// <summary>마지막으로 듣던 파일. 다음 실행 때 이 곡을 골라 두고 들은 위치부터 이어 듣는다.</summary>
+    public string CurrentPath { get; set; } = "";
+
+    /// <summary>파일별 마지막으로 들은 위치(초).</summary>
+    public Dictionary<string, double> Positions { get; set; } = [];
+
+    public double Volume { get; set; } = 80;
+    public bool Muted { get; set; }
+    public double Speed { get; set; } = 1.0;
+
+    /// <summary>←/→, 뒤로/앞으로 키, ↺/↻ 버튼으로 한 번에 옮기는 초.</summary>
+    public int SkipSeconds { get; set; } = 10;
+
+    /// <summary>조금 뒤로/앞으로 키로 옮기는 초.</summary>
+    public int FineSkipSeconds { get; set; } = 5;
+
+    /// <summary>오디오 칸이 활성화돼 있을 때 쓰는 글자 단축키(WPF Key 이름).</summary>
+    public string KeyBack { get; set; } = "A";
+    public string KeyForward { get; set; } = "D";
+    public string KeyFineBack { get; set; } = "Q";
+    public string KeyFineForward { get; set; } = "W";
+
+    public string RepeatMode { get; set; } = "StopAfterList";
 }

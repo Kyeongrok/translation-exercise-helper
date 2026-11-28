@@ -3,6 +3,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ad="https://github.com/Dirkster99/AvalonDock"
     xmlns:adt="clr-namespace:AvalonDock.Themes;assembly=AvalonDock.Themes.VS2013"
+    xmlns:adk="clr-namespace:AvalonDock.Themes.VS2013.Themes;assembly=AvalonDock.Themes.VS2013"
     xmlns:support="clr-namespace:TranslationHelper.Support.UI.Units;assembly=TranslationHelper.Support"
     xmlns:views="clr-namespace:TranslationHelper.Forms.UI.Views"
     xmlns:vm="clr-namespace:TranslationHelper.Forms.ViewModels">
@@ -203,6 +204,15 @@
                     VerticalAlignment="Center"
                     Orientation="Horizontal">
                     <Button
+                        Margin="0,0,8,0"
+                        Padding="8,0"
+                        Command="{Binding ShowMainMenuCommand}"
+                        CommandParameter="{Binding RelativeSource={RelativeSource Self}}"
+                        Content="☰"
+                        FontSize="14"
+                        Style="{StaticResource TitleButton}"
+                        ToolTip="메뉴 (설정 등)" />
+                    <Button
                         Command="{Binding OpenPdfCommand}"
                         Content="PDF 열기"
                         Style="{StaticResource TitleButton}"
@@ -230,6 +240,12 @@
                         ToolTip="교정에 쓸 Claude 모델" />
                     <Button
                         Margin="10,0,2,0"
+                        Command="{Binding ShowPanesMenuCommand}"
+                        CommandParameter="{Binding RelativeSource={RelativeSource Self}}"
+                        Content="칸 ▾"
+                        Style="{StaticResource TitleButton}"
+                        ToolTip="칸마다 숨기기 / 보이기" />
+                    <Button
                         Command="{Binding ResetLayoutCommand}"
                         Content="배치 초기화"
                         Style="{StaticResource TitleButton}"
@@ -292,120 +308,143 @@
                     <ad:DockingManager.Theme>
                         <adt:Vs2013DarkTheme />
                     </ad:DockingManager.Theme>
+                    <!--  고른 칸의 제목줄: 테마 기본값(#007ACC 파랑)은 너무 튀어서 차분한 회색으로 바꾼다  -->
+                    <ad:DockingManager.Resources>
+                        <SolidColorBrush x:Key="{x:Static adk:ResourceKeys.ToolWindowCaptionActiveBackground}" Color="#3A3D42" />
+                        <SolidColorBrush x:Key="{x:Static adk:ResourceKeys.ToolWindowCaptionActiveText}" Color="#E8E8E8" />
+                        <SolidColorBrush x:Key="{x:Static adk:ResourceKeys.ToolWindowCaptionActiveGrip}" Color="#55595F" />
+                        <SolidColorBrush x:Key="{x:Static adk:ResourceKeys.ToolWindowCaptionButtonActiveGlyph}" Color="#CCCCCC" />
+                        <SolidColorBrush x:Key="{x:Static adk:ResourceKeys.ToolWindowCaptionButtonActiveHoveredBackground}" Color="#4A4E54" />
+                        <SolidColorBrush x:Key="{x:Static adk:ResourceKeys.ToolWindowCaptionButtonActiveHoveredBorder}" Color="#4A4E54" />
+                        <SolidColorBrush x:Key="{x:Static adk:ResourceKeys.ToolWindowCaptionButtonActivePressedBackground}" Color="#2D3035" />
+                        <SolidColorBrush x:Key="{x:Static adk:ResourceKeys.ToolWindowCaptionButtonActivePressedBorder}" Color="#2D3035" />
+                    </ad:DockingManager.Resources>
                     <ad:LayoutRoot>
-                        <!--  기본 배치: 왼쪽 위 PDF, 왼쪽 아래 번역 에디터 / 오른쪽 위 원문, 오른쪽 아래 교정·기록  -->
-                        <ad:LayoutPanel Orientation="Horizontal">
-                            <ad:LayoutPanel DockWidth="*" Orientation="Vertical">
-                                <ad:LayoutAnchorablePane DockHeight="*">
-                                    <ad:LayoutAnchorable
-                                        Title="PDF"
-                                        CanClose="False"
-                                        CanHide="False"
-                                        ContentId="pdf" />
-                                </ad:LayoutAnchorablePane>
-                                <ad:LayoutAnchorablePane DockHeight="*">
-                                    <ad:LayoutAnchorable
-                                        Title="번역"
-                                        CanClose="False"
-                                        CanHide="False"
-                                        ContentId="editor" />
-                                </ad:LayoutAnchorablePane>
-                            </ad:LayoutPanel>
-                            <ad:LayoutPanel DockWidth="*" Orientation="Vertical">
-                                <ad:LayoutAnchorablePane DockHeight="2*">
-                                    <ad:LayoutAnchorable
-                                        Title="원문"
-                                        CanClose="False"
-                                        CanHide="False"
-                                        ContentId="source">
-                                        <DockPanel Background="#1E1E1E">
-                                            <DockPanel Margin="10,4,4,2" DockPanel.Dock="Top">
-                                                <Button
-                                                    Command="{Binding ClearSourceCommand}"
-                                                    Content="지우기"
-                                                    DockPanel.Dock="Right"
-                                                    Style="{StaticResource SmallButton}" />
-                                                <TextBlock
-                                                    VerticalAlignment="Center"
-                                                    FontSize="11"
-                                                    Foreground="#888888"
-                                                    Text="{Binding SourceHeader}" />
+                        <!--  기본 배치: 맨 위 오디오 플레이어(가로 전체) /
+                              그 아래 왼쪽 위 PDF, 왼쪽 아래 번역 에디터 / 오른쪽 위 원문, 오른쪽 아래 교정·기록  -->
+                        <ad:LayoutPanel Orientation="Vertical">
+                            <ad:LayoutAnchorablePane DockHeight="1*" DockMinHeight="90">
+                                <ad:LayoutAnchorable
+                                    Title="오디오"
+                                    CanClose="False"
+                                    CanHide="True"
+                                    ContentId="audio"
+                                    FloatingHeight="200"
+                                    FloatingWidth="560" />
+                            </ad:LayoutAnchorablePane>
+                            <ad:LayoutPanel DockHeight="7*" Orientation="Horizontal">
+                                <ad:LayoutPanel DockWidth="*" Orientation="Vertical">
+                                    <ad:LayoutAnchorablePane DockHeight="*">
+                                        <ad:LayoutAnchorable
+                                            Title="PDF"
+                                            CanClose="False"
+                                            CanHide="True"
+                                            ContentId="pdf" />
+                                    </ad:LayoutAnchorablePane>
+                                    <ad:LayoutAnchorablePane DockHeight="*">
+                                        <ad:LayoutAnchorable
+                                            Title="번역"
+                                            CanClose="False"
+                                            CanHide="True"
+                                            ContentId="editor" />
+                                    </ad:LayoutAnchorablePane>
+                                </ad:LayoutPanel>
+                                <ad:LayoutPanel DockWidth="*" Orientation="Vertical">
+                                    <ad:LayoutAnchorablePane DockHeight="2*">
+                                        <ad:LayoutAnchorable
+                                            Title="원문"
+                                            CanClose="False"
+                                            CanHide="True"
+                                            ContentId="source">
+                                            <DockPanel Background="#1E1E1E">
+                                                <DockPanel Margin="10,4,4,2" DockPanel.Dock="Top">
+                                                    <Button
+                                                        Command="{Binding ClearSourceCommand}"
+                                                        Content="지우기"
+                                                        DockPanel.Dock="Right"
+                                                        Style="{StaticResource SmallButton}" />
+                                                    <TextBlock
+                                                        VerticalAlignment="Center"
+                                                        FontSize="11"
+                                                        Foreground="#888888"
+                                                        Text="{Binding SourceHeader}" />
+                                                </DockPanel>
+                                                <TextBox
+                                                    Padding="8,4"
+                                                    AcceptsReturn="True"
+                                                    Background="#1E1E1E"
+                                                    BorderThickness="0"
+                                                    CaretBrush="White"
+                                                    FontFamily="Georgia"
+                                                    FontSize="14.5"
+                                                    Foreground="#E6E6E6"
+                                                    Text="{Binding SourceText, UpdateSourceTrigger=PropertyChanged}"
+                                                    TextWrapping="Wrap"
+                                                    VerticalScrollBarVisibility="Auto" />
                                             </DockPanel>
-                                            <TextBox
-                                                Padding="8,4"
-                                                AcceptsReturn="True"
+                                        </ad:LayoutAnchorable>
+                                    </ad:LayoutAnchorablePane>
+                                    <ad:LayoutAnchorablePane DockHeight="6*">
+                                        <ad:LayoutAnchorable
+                                            Title="교정"
+                                            CanClose="False"
+                                            CanHide="True"
+                                            ContentId="feedback" />
+                                        <ad:LayoutAnchorable
+                                            Title="기록"
+                                            CanClose="False"
+                                            CanHide="True"
+                                            ContentId="history">
+                                            <ListBox
                                                 Background="#1E1E1E"
                                                 BorderThickness="0"
-                                                CaretBrush="White"
-                                                FontFamily="Georgia"
-                                                FontSize="14.5"
-                                                Foreground="#E6E6E6"
-                                                Text="{Binding SourceText, UpdateSourceTrigger=PropertyChanged}"
-                                                TextWrapping="Wrap"
-                                                VerticalScrollBarVisibility="Auto" />
-                                        </DockPanel>
-                                    </ad:LayoutAnchorable>
-                                </ad:LayoutAnchorablePane>
-                                <ad:LayoutAnchorablePane DockHeight="6*">
-                                    <ad:LayoutAnchorable
-                                        Title="교정"
-                                        CanClose="False"
-                                        CanHide="False"
-                                        ContentId="feedback" />
-                                    <ad:LayoutAnchorable
-                                        Title="기록"
-                                        CanClose="False"
-                                        CanHide="False"
-                                        ContentId="history">
-                                        <ListBox
-                                            Background="#1E1E1E"
-                                            BorderThickness="0"
-                                            HorizontalContentAlignment="Stretch"
-                                            ItemTemplate="{StaticResource HistoryItem}"
-                                            ItemsSource="{Binding History}"
-                                            ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                            SelectedItem="{Binding SelectedEntry}">
-                                            <ListBox.ItemContainerStyle>
-                                                <Style TargetType="ListBoxItem">
-                                                    <Setter Property="Padding" Value="8,2" />
-                                                    <Setter Property="Template">
-                                                        <Setter.Value>
-                                                            <ControlTemplate TargetType="ListBoxItem">
-                                                                <Border
-                                                                    x:Name="Row"
-                                                                    Padding="{TemplateBinding Padding}"
-                                                                    Background="Transparent"
-                                                                    BorderBrush="#2A2A2A"
-                                                                    BorderThickness="0,0,0,1">
-                                                                    <ContentPresenter />
-                                                                </Border>
-                                                                <ControlTemplate.Triggers>
-                                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                                        <Setter TargetName="Row" Property="Background" Value="#2A2D2E" />
-                                                                    </Trigger>
-                                                                    <Trigger Property="IsSelected" Value="True">
-                                                                        <Setter TargetName="Row" Property="Background" Value="#094771" />
-                                                                    </Trigger>
-                                                                </ControlTemplate.Triggers>
-                                                            </ControlTemplate>
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                    <Setter Property="ContextMenu">
-                                                        <Setter.Value>
-                                                            <ContextMenu>
-                                                                <MenuItem
-                                                                    Command="{Binding PlacementTarget.Tag.DeleteEntryCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                                                    CommandParameter="{Binding}"
-                                                                    Header="기록 삭제" />
-                                                            </ContextMenu>
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                    <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}" />
-                                                </Style>
-                                            </ListBox.ItemContainerStyle>
-                                        </ListBox>
-                                    </ad:LayoutAnchorable>
-                                </ad:LayoutAnchorablePane>
+                                                HorizontalContentAlignment="Stretch"
+                                                ItemTemplate="{StaticResource HistoryItem}"
+                                                ItemsSource="{Binding History}"
+                                                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                SelectedItem="{Binding SelectedEntry}">
+                                                <ListBox.ItemContainerStyle>
+                                                    <Style TargetType="ListBoxItem">
+                                                        <Setter Property="Padding" Value="8,2" />
+                                                        <Setter Property="Template">
+                                                            <Setter.Value>
+                                                                <ControlTemplate TargetType="ListBoxItem">
+                                                                    <Border
+                                                                        x:Name="Row"
+                                                                        Padding="{TemplateBinding Padding}"
+                                                                        Background="Transparent"
+                                                                        BorderBrush="#2A2A2A"
+                                                                        BorderThickness="0,0,0,1">
+                                                                        <ContentPresenter />
+                                                                    </Border>
+                                                                    <ControlTemplate.Triggers>
+                                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                                            <Setter TargetName="Row" Property="Background" Value="#2A2D2E" />
+                                                                        </Trigger>
+                                                                        <Trigger Property="IsSelected" Value="True">
+                                                                            <Setter TargetName="Row" Property="Background" Value="#094771" />
+                                                                        </Trigger>
+                                                                    </ControlTemplate.Triggers>
+                                                                </ControlTemplate>
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                        <Setter Property="ContextMenu">
+                                                            <Setter.Value>
+                                                                <ContextMenu>
+                                                                    <MenuItem
+                                                                        Command="{Binding PlacementTarget.Tag.DeleteEntryCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                                        CommandParameter="{Binding}"
+                                                                        Header="기록 삭제" />
+                                                                </ContextMenu>
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                        <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}" />
+                                                    </Style>
+                                                </ListBox.ItemContainerStyle>
+                                            </ListBox>
+                                        </ad:LayoutAnchorable>
+                                    </ad:LayoutAnchorablePane>
+                                </ad:LayoutPanel>
                             </ad:LayoutPanel>
                         </ad:LayoutPanel>
                     </ad:LayoutRoot>

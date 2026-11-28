@@ -45,6 +45,7 @@ public class App : Application
         services.AddSingleton<FeedbackPane>();
         services.AddSingleton<ClaudeTutor>();
         services.AddSingleton<HistoryStore>();
+        services.AddSingleton<AudioPlayerViewModel>();
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();
     }

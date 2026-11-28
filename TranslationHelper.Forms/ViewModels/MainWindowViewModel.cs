@@ -48,7 +48,8 @@ public partial class MainWindowViewModel : ObservableObject
     private int? _insertIme;
 
     public MainWindowViewModel(
-        AppSettings settings, PdfPane pdf, EditorPane editor, FeedbackPane feedback, ClaudeTutor tutor, HistoryStore store)
+        AppSettings settings, PdfPane pdf, EditorPane editor, FeedbackPane feedback, ClaudeTutor tutor, HistoryStore store,
+        AudioPlayerViewModel audio)
     {
         _settings = settings;
         _pdf = pdf;
@@ -81,6 +82,10 @@ public partial class MainWindowViewModel : ObservableObject
 
         _feedback.AskRequested += question => _ = AskAsync(question);
         _feedback.CancelRequested += Cancel;
+
+        // 어느 화면에서든 Space 로 오디오 재생/일시정지, ←/→ 로 앞뒤 이동.
+        foreach (var pane in new WebPane[] { _pdf, _editor, _feedback })
+            pane.MediaKeyPressed += audio.HandleMediaKey;
     }
 
     /// <summary>창이 저장을 마치고 닫혀도 될 때.</summary>
@@ -339,6 +344,26 @@ public partial class MainWindowViewModel : ObservableObject
 
     [RelayCommand]
     private void ResetLayout() => LayoutResetRequested?.Invoke();
+
+    /// <summary>왼쪽 위 ☰ 메뉴를 띄워 달라(메뉴와 설정 창은 뷰가 맡는다). 인자는 메뉴를 붙일 버튼.</summary>
+    public event Action<FrameworkElement>? MainMenuRequested;
+
+    [RelayCommand]
+    private void ShowMainMenu(FrameworkElement? anchor)
+    {
+        if (anchor is not null)
+            MainMenuRequested?.Invoke(anchor);
+    }
+
+    /// <summary>칸 숨기기/보이기 메뉴를 띄워 달라(도킹은 뷰가 맡는다). 인자는 메뉴를 붙일 버튼.</summary>
+    public event Action<FrameworkElement>? PanesMenuRequested;
+
+    [RelayCommand]
+    private void ShowPanesMenu(FrameworkElement? anchor)
+    {
+        if (anchor is not null)
+            PanesMenuRequested?.Invoke(anchor);
+    }
 
     [RelayCommand]
     private void OpenDataFolder()

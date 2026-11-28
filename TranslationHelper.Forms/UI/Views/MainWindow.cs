@@ -23,22 +23,26 @@ public class MainWindow : HelperWindow
 
     private readonly MainWindowViewModel _viewModel;
     private readonly AppSettings _settings;
+    private readonly AudioPlayerViewModel _audio;
     private readonly Dictionary<string, object> _contents;
     private DockingManager? _dock;
     private string? _defaultLayout;
     private bool _closing;
 
-    public MainWindow(MainWindowViewModel viewModel, AppSettings settings, PdfPane pdf, EditorPane editor, FeedbackPane feedback)
+    public MainWindow(MainWindowViewModel viewModel, AppSettings settings, PdfPane pdf, EditorPane editor, FeedbackPane feedback,
+        AudioPlayerViewModel audio)
     {
         DataContext = viewModel;
         _viewModel = viewModel;
         _settings = settings;
-        // 도킹 칸 ContentId → 넣을 화면. 웹 화면 셋은 여기서, 원문·기록 칸은 XAML 에 있다.
+        _audio = audio;
+        // 도킹 칸 ContentId → 넣을 화면. 웹 화면 셋과 오디오 플레이어는 여기서, 원문·기록 칸은 XAML 에 있다.
         _contents = new Dictionary<string, object>
         {
             ["pdf"] = pdf.View,
             ["editor"] = editor.View,
             ["feedback"] = feedback.View,
+            ["audio"] = new AudioPlayerView { DataContext = audio },
         };
 
         var version = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version;
@@ -51,8 +55,23 @@ public class MainWindow : HelperWindow
         InputBindings.Add(new KeyBinding(viewModel.OpenPdfCommand, Key.O, ModifierKeys.Control));
         InputBindings.Add(new KeyBinding(viewModel.OpenMarkdownCommand, Key.O, ModifierKeys.Control | ModifierKeys.Shift));
 
+        // 글자 입력칸(원문 등)이 아니면 Space: 오디오 재생/일시정지, ←/→: 앞뒤 이동.
+        // 웹 화면(PDF·에디터·교정) 안의 키는 각 화면이 따로 알려 준다.
+        PreviewKeyDown += (_, e) =>
+        {
+            var action = e.Key switch { Key.Space => "toggle", Key.Left => "back", Key.Right => "forward", _ => null };
+            if (action is null || Keyboard.Modifiers != ModifierKeys.None)
+                return;
+            if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase or ComboBox or ComboBoxItem)
+                return;
+            _audio.HandleMediaKey(action);
+            e.Handled = true;
+        };
+
         viewModel.CloseRequested += () => Dispatcher.BeginInvoke(Close);
         viewModel.LayoutResetRequested += ResetLayout;
+        viewModel.PanesMenuRequested += ShowPanesMenu;
+        viewModel.MainMenuRequested += ShowMainMenu;
         Activated += (_, _) => viewModel.OnActivated();
         Loaded += (_, _) => viewModel.Start();
     }
@@ -98,8 +117,9 @@ public class MainWindow : HelperWindow
             else if (anchorable.Content is not null)
                 _contents[anchorable.ContentId] = anchorable.Content;
 
-            // 떠 있는 창으로 빼면 창의 DataContext 를 못 물려받으므로 직접 넣어 둔다.
-            if (anchorable.Content is FrameworkElement element and not Microsoft.Web.WebView2.Wpf.WebView2)
+            // 떠 있는 창으로 빼면 창의 DataContext 를 못 물려받으므로 직접 넣어 둔다(자기 것이 있는 화면은 그대로).
+            if (anchorable.Content is FrameworkElement element and not Microsoft.Web.WebView2.Wpf.WebView2
+                && element.ReadLocalValue(DataContextProperty) == DependencyProperty.UnsetValue)
                 element.DataContext = _viewModel;
         }
 
@@ -138,9 +158,59 @@ public class MainWindow : HelperWindow
         serializer.Deserialize(reader);
 
         // 저장된 배치에 빠진 칸(새로 생긴 칸 등)이 있으면 기본 배치로 되돌린다.
-        var ids = _dock!.Layout.Descendents().OfType<LayoutAnchorable>().Select(a => a.ContentId).ToHashSet();
+        var ids = _dock!.Layout.Descendents().OfType<LayoutAnchorable>().Concat(_dock.Layout.Hidden)
+            .Select(a => a.ContentId).ToHashSet();
         if (!_contents.Keys.All(ids.Contains) && _defaultLayout is not null && xml != _defaultLayout)
             Deserialize(_defaultLayout);
+    }
+
+    private void ShowMainMenu(FrameworkElement anchor)
+    {
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+
+        var settings = new MenuItem { Header = "설정…" };
+        settings.Click += (_, _) => new SettingsWindow(_audio, _settings) { Owner = this }.ShowDialog();
+        menu.Items.Add(settings);
+
+        menu.Items.Add(new MenuItem { Header = "설정 폴더 열기", Command = _viewModel.OpenDataFolderCommand });
+        menu.Items.Add(new MenuItem { Header = "배치 초기화", Command = _viewModel.ResetLayoutCommand });
+        menu.IsOpen = true;
+    }
+
+    /// <summary>메뉴에 보일 칸 순서.</summary>
+    private static readonly string[] PaneOrder = ["audio", "pdf", "editor", "source", "feedback", "history"];
+
+    /// <summary>칸마다 체크 표시가 붙은 메뉴. 누르면 그 칸을 숨기거나 다시 보인다(숨긴 칸은 배치와 함께 저장된다).</summary>
+    private void ShowPanesMenu(FrameworkElement anchor)
+    {
+        if (_dock is null)
+            return;
+
+        var panes = _dock.Layout.Descendents().OfType<LayoutAnchorable>()
+            .Concat(_dock.Layout.Hidden)
+            .Distinct()
+            .OrderBy(a => Array.IndexOf(PaneOrder, a.ContentId) is var i and >= 0 ? i : int.MaxValue)
+            .ToList();
+
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var pane in panes)
+        {
+            var item = new MenuItem { Header = pane.Title, IsCheckable = true, IsChecked = !pane.IsHidden };
+            item.Click += (_, _) =>
+            {
+                if (pane.IsHidden)
+                {
+                    pane.Show();
+                    pane.IsActive = true;
+                }
+                else
+                {
+                    pane.Hide();
+                }
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
     }
 
     private void ResetLayout()
@@ -169,6 +239,7 @@ public class MainWindow : HelperWindow
         if (!_closing)
         {
             _closing = true;
+            _audio.Shutdown(); // 들은 위치를 남긴다(아래 SaveBounds 가 설정을 저장한다).
             SaveBounds();
             if (_dock is not null)
             {

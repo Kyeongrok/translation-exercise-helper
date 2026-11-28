@@ -76,9 +76,19 @@ public abstract class WebPane
             _pending.Clear();
         }
 
+        // 어느 화면에서든(글자 입력 중이 아닐 때) Space 는 오디오 재생/일시정지, ←/→ 는 앞뒤 이동이다.
+        if (type == "media")
+        {
+            MediaKeyPressed?.Invoke(Str(message, "action"));
+            return;
+        }
+
         if (type is not null)
             OnMessage(type, message);
     }
+
+    /// <summary>화면 안에서 오디오 키를 눌렀을 때: "toggle"(Space), "back"(←), "forward"(→).</summary>
+    public event Action<string>? MediaKeyPressed;
 
     protected abstract void OnMessage(string type, JsonElement message);
 

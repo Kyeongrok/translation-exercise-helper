@@ -83,6 +83,16 @@ $("question").addEventListener("keydown", (e) => {
   }
 });
 
+// 질문 칸 밖에서는 Space: 오디오 재생/일시정지, ←/→: 앞뒤 이동.
+document.addEventListener("keydown", (e) => {
+  const action = { " ": "toggle", ArrowLeft: "back", ArrowRight: "forward" }[e.key];
+  if (action && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !e.isComposing
+      && !e.target.closest?.("input, textarea, select, button")) {
+    e.preventDefault();
+    post({ type: "media", action });
+  }
+}, true);
+
 webview?.addEventListener("message", (e) => {
   const msg = e.data;
   switch (msg?.type) {

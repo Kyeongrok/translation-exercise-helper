@@ -183,6 +183,21 @@ document.addEventListener("keydown", (e) => {
   }
 }, true);
 
+// 노멀 모드에서 Space: 오디오 재생/일시정지, ←/→: 앞뒤 이동(커서는 h/l 로 옮긴다).
+// f<Space>, d<Space> 처럼 이어지는 키를 기다리는 중이거나 : 명령 줄 같은 입력칸에서는 Vim 에 그대로 넘긴다.
+document.addEventListener("keydown", (e) => {
+  const action = { " ": "toggle", ArrowLeft: "back", ArrowRight: "forward" }[e.key];
+  if (!action || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
+  if (mode !== "normal" || !view) return;
+  if (e.target.closest?.("input, textarea")) return;
+  const input = getCM(view)?.state?.vim?.inputState;
+  if (input && (input.keyBuffer?.length || input.operator || input.motion || input.prefixRepeat?.length
+      || input.motionRepeat?.length || input.selectedCharacter)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  post({ type: "media", action });
+}, true);
+
 window.addEventListener("focus", () => post({ type: "mode", mode }));
 
 webview?.addEventListener("message", (e) => {
