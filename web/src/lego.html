@@ -5,6 +5,8 @@
   <title>레고 추천</title>
   <style>
     :root { color-scheme: dark; --bg: #1e1e1e; --panel: #252526; --line: #3c3c3c; --text: #d4d4d4; --dim: #8a8a8a; --accent: #0e639c; --warn: #e5a54b; --err: #f48771; --ok: #6cc08b; }
+    /* hidden 속성은 display 를 준 요소에서도 늘 숨긴다 */
+    [hidden] { display: none !important; }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.6 "Malgun Gothic", "Segoe UI", sans-serif; }
     body { display: grid; grid-template-columns: 360px 1fr 390px; height: 100%; }
