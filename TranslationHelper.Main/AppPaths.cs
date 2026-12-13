@@ -31,6 +31,10 @@ public static class AppPaths
     public static string LDrawZip { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TranslationHelper", "ldraw-complete.zip");
 
+    /// <summary>LDraw 라이브러리에서 뽑은 부품 목록(번호·이름·분류). zip 이 바뀌면 다시 만든다.</summary>
+    public static string LDrawCatalog { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TranslationHelper", "ldraw-parts.json");
+
     /// <summary>앱과 함께 배포되는 웹 화면 폴더(bin\...\Web).</summary>
     public static string WebRoot { get; } = Path.Combine(AppContext.BaseDirectory, "Web");
 

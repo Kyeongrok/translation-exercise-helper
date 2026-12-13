@@ -1,4 +1,6 @@
+using System.IO;
 using System.Text.Json;
+using TranslationHelper.Main;
 using TranslationHelper.Main.Hosting;
 using TranslationHelper.Main.Panes;
 
@@ -12,7 +14,8 @@ public sealed record LegoAsk(
 /// 레고 화면(부품 목록 + 3D 뷰어 + 추천). 화면과 주고받는 메시지:
 ///   호스트 → 화면: init {inventory, designs, library}, library {state, progress, error},
 ///                   claude-start {kind}, delta {text}, claude-done {kind, text, sessionId, error, cancelled}
-///   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel
+///                   catalog-ready {error}
+///   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel, catalog
 /// </summary>
 public sealed class LegoPane : WebPane
 {
@@ -20,6 +23,10 @@ public sealed class LegoPane : WebPane
     {
         // 부품 파일과 색 정의(LDConfig.ldr)는 내려받은 zip 에서 바로 내준다.
         server.MapRoute("ldraw", library.Open);
+        // 부품 목록은 화면이 catalog 를 보내면 만들어(처음 한 번 1~2초) 두고, 여기서 파일로 내준다.
+        server.MapRoute("lego-api", path => path == "parts.json" && File.Exists(AppPaths.LDrawCatalog)
+            ? new FileStream(AppPaths.LDrawCatalog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+            : null);
     }
 
     protected override string StartUrl => WebAssetServer.PageUrl("lego");
@@ -30,6 +37,10 @@ public sealed class LegoPane : WebPane
     public event Action? DownloadRequested;
     public event Action<LegoAsk>? AskRequested;
     public event Action? CancelRequested;
+    public event Action? CatalogRequested;
+
+    /// <summary>부품 목록이 준비됐다(화면은 /lego-api/parts.json 을 받는다). 실패면 error.</summary>
+    public void CatalogReady(string? error) => Post(new { type = "catalog-ready", error });
 
     public void Init(LegoStore store, string libraryState) => Post(new
     {
@@ -67,6 +78,9 @@ public sealed class LegoPane : WebPane
                 break;
             case "cancel":
                 CancelRequested?.Invoke();
+                break;
+            case "catalog":
+                CatalogRequested?.Invoke();
                 break;
             case "ask":
                 AskRequested?.Invoke(new LegoAsk(

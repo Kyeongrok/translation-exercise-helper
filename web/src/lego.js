@@ -165,6 +165,106 @@ function fit() {
 }
 $("fitBtn").addEventListener("click", fit);
 
+// ───────────────────────── 썸네일
+
+// 목록 줄마다 작은 그림. 화면에 보이는 줄만, 가장 최근에 보인 줄부터 하나씩 그린다.
+// 그린 것은 localStorage 에 두어 다음 실행에도 바로 나온다.
+const THUMB = 112;
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const THUMB_COLOR = 71; // 부품 목록은 회색으로
+const thumbRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+thumbRenderer.setPixelRatio(1);
+thumbRenderer.setSize(THUMB, THUMB, false);
+thumbRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+const thumbScene = new THREE.Scene();
+thumbScene.environment = new THREE.PMREMGenerator(thumbRenderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const thumbCamera = new THREE.PerspectiveCamera(30, 1, 1, 10000);
+const thumbDir = new THREE.Vector3(0.9, 0.75, 1.1).normalize();
+
+const thumbUrls = new Map();   // "id|color" → dataURL ("" = 그릴 수 없음)
+const thumbWanted = [];        // 그려 달라는 줄(마지막 것부터)
+const onScreen = new Set();
+let thumbBusy = false;
+
+const thumbKey = (id, color) => `${id.toLowerCase()}|${color}`;
+const thumbImg = (id, color) => `<img class="thumb" src="${BLANK}" alt="" data-thumb="${esc(thumbKey(id, color))}" data-id="${esc(id)}" data-color="${color}" />`;
+
+const thumbObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (e.isIntersecting) { onScreen.add(e.target); requestThumb(e.target); }
+    else onScreen.delete(e.target);
+  }
+});
+
+// 목록을 다시 그린 뒤 부른다.
+function observeThumbs(root) {
+  if (library !== "ready") return;
+  root.querySelectorAll("img.thumb").forEach((img) => {
+    const url = thumbUrls.get(img.dataset.thumb);
+    if (url !== undefined) setThumb(img, url);
+    else thumbObserver.observe(img);
+  });
+}
+
+function setThumb(img, url) {
+  thumbObserver.unobserve(img);
+  onScreen.delete(img);
+  if (url) img.src = url;
+  else img.classList.add("none");
+}
+
+function requestThumb(img) {
+  const key = img.dataset.thumb;
+  if (!thumbUrls.has(key)) {
+    const stored = localStorage.getItem("thumb1:" + key);
+    if (stored !== null) thumbUrls.set(key, stored);
+  }
+  if (thumbUrls.has(key)) return setThumb(img, thumbUrls.get(key));
+  thumbWanted.push(img);
+  pumpThumbs();
+}
+
+async function pumpThumbs() {
+  if (thumbBusy) return;
+  thumbBusy = true;
+  while (thumbWanted.length) {
+    const img = thumbWanted.pop();
+    if (!img.isConnected || !onScreen.has(img)) continue; // 그새 지나간 줄
+    const key = img.dataset.thumb;
+    if (!thumbUrls.has(key)) {
+      let url = "";
+      try { url = await renderThumb(img.dataset.id, +img.dataset.color); } catch { /* 빈 그림 */ }
+      thumbUrls.set(key, url);
+      try { localStorage.setItem("thumb1:" + key, url); } catch { /* 저장 공간이 차면 이번 실행에만 */ }
+    }
+    document.querySelectorAll(`img.thumb[data-thumb="${CSS.escape(key)}"]`).forEach((i) => setThumb(i, thumbUrls.get(key)));
+  }
+  thumbBusy = false;
+}
+
+async function renderThumb(id, color) {
+  await ensureMaterials();
+  const group = await parseLdraw(`1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 ${partFile(id)}\n`);
+  group.rotation.x = Math.PI;
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(group);
+  if (box.isEmpty()) return "";
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1);
+  const dist = radius / Math.sin(THREE.MathUtils.degToRad(thumbCamera.fov / 2)) * 1.02;
+  thumbCamera.position.copy(center).addScaledVector(thumbDir, dist);
+  thumbCamera.near = dist / 50;
+  thumbCamera.far = dist * 4;
+  thumbCamera.updateProjectionMatrix();
+  thumbCamera.lookAt(center);
+  thumbScene.add(group);
+  thumbRenderer.render(thumbScene, thumbCamera);
+  const url = thumbRenderer.domElement.toDataURL("image/webp", 0.85);
+  thumbScene.remove(group);
+  group.traverse((o) => o.geometry?.dispose());
+  return url;
+}
+
 // ───────────────────────── 부품 정보(이름, 크기)
 
 const partFile = (id) => `${id.toLowerCase().replace(/\.dat$/, "")}.dat`;
@@ -216,15 +316,21 @@ function addItem(part, color, qty) {
 }
 
 async function renderInventory() {
+  // 부품 목록의 ✓(가진 부품) 표시를 맞춘다.
+  if (catalogState === "ready") {
+    const owned = new Set(inventory.map((i) => i.part.toLowerCase()));
+    $("catList").querySelectorAll(".cat").forEach((el) => el.classList.toggle("have", owned.has(el.dataset.id.toLowerCase())));
+  }
   const total = inventory.reduce((s, i) => s + i.qty, 0);
   $("invTotal").textContent = inventory.length ? `${inventory.length}종 · ${total}개` : "";
   const list = $("invList");
   if (!inventory.length) {
-    list.innerHTML = `<div id="invEmpty">부품 번호·색·개수를 넣으세요.<br/>번호는 부품 옆면이나 BrickLink에서<br/>찾을 수 있어요 (예: 3001 = 2x4 브릭).</div>`;
+    list.innerHTML = `<div id="invEmpty">위 목록에서 부품을 고르고 색·개수를 정해 추가하세요.<br/>번호를 알면 번호 칸에 바로 써도 돼요.</div>`;
     return;
   }
   list.innerHTML = inventory.map((it, i) => `
     <div class="item ${i === selectedPart ? "sel" : ""}" data-i="${i}">
+      ${library === "ready" ? thumbImg(it.part, it.color) : ""}
       <span class="swatch" style="background:${colorHex(it.color)}"></span>
       <div class="name"><b>${esc(it.part)}</b> <span class="muted">${esc(colorName(it.color))}</span><div data-desc="${i}">…</div></div>
       <input type="number" min="0" value="${it.qty}" data-qty="${i}" title="개수 (0이면 지움)" />
@@ -234,6 +340,7 @@ async function renderInventory() {
     list.querySelectorAll("[data-desc]").forEach((el) => (el.textContent = ""));
     return;
   }
+  observeThumbs(list);
   for (const [i, it] of inventory.entries()) {
     getPartInfo(it.part).then((info) => {
       if (info.movedTo && inventory[i] === it) {
@@ -279,20 +386,32 @@ $("invList").addEventListener("change", (e) => {
 
 async function previewPart(i) {
   const it = inventory[i];
-  if (!it || library !== "ready") return;
+  if (!it) return;
   selectedPart = i;
-  current = null;
   renderInventory();
+  previewPartId(it.part, it.color);
+}
+
+// 부품 하나를 3D 뷰어에 그린다.
+let previewToken = 0;
+async function previewPartId(id, color) {
+  if (library !== "ready") return;
+  current = null;
   renderOut();
+  // 빨리 여러 번 누르면 마지막에 누른 것만 그린다.
+  const token = ++previewToken;
   try {
     await ensureMaterials();
-    const info = await getPartInfo(it.part);
+    const info = await getPartInfo(id);
+    if (token !== previewToken) return;
     if (info.missing) {
-      viewMessage(`<b>${esc(it.part)}</b> 는 LDraw 라이브러리에 없는 번호예요.`);
+      viewMessage(`<b>${esc(id)}</b> 는 LDraw 라이브러리에 없는 번호예요.`);
       return;
     }
+    const group = await parseLdraw(`1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 ${partFile(id)}\n`);
+    if (token !== previewToken) return;
     viewMessage("");
-    showGroup(await parseLdraw(`1 ${it.color} 0 0 0 1 0 0 0 1 0 0 0 1 ${partFile(it.part)}\n`), `${it.part} · ${info.description} · ${colorName(it.color)}`);
+    showGroup(group, `${id} · ${info.description} · ${colorName(color)}`);
   } catch (err) {
     viewMessage(`부품을 그리지 못했어요: ${esc(err.message || err)}`);
   }
@@ -332,10 +451,12 @@ $("addForm").addEventListener("submit", (e) => {
   addItem(part, color, qty);
   saveInventory();
   renderInventory();
-  $("partIn").value = "";
+  out.classList.remove("bad");
+  out.textContent = `추가했어요: ${part} ${colorName(color)} ${qty}개`;
   $("qtyIn").value = 1;
-  out.textContent = "";
-  $("partIn").focus();
+  // 목록에서 고른 부품이면 목록으로, 아니면 번호 칸으로 돌아간다.
+  if (part === catSelected) $("catSearch").focus();
+  else { $("partIn").value = ""; $("partIn").focus(); }
 });
 
 // 여러 줄: "3001 Red 4", "3001, 빨강, 4", "3001 Light Bluish Grey 4" 모두 받는다.
@@ -369,6 +490,205 @@ $("exportBtn").addEventListener("click", async () => {
   $("bulkMsg").textContent = `${inventory.length}줄을 클립보드에 복사했어요`;
 });
 
+// ───────────────────────── 부품 목록(카탈로그)
+
+let catalog = [];            // [{id, name, category, decorated, key}]
+let catalogState = "none";   // none | loading | ready | error
+let catSelected = "";        // 고른 부품 번호
+const CAT_LIMIT = 300;
+const COMMON = ["Brick", "Plate", "Slope", "Tile", "Wedge", "Round", "Cylinder", "Cone", "Dish", "Arch", "Bracket", "Hinge", "Window", "Door", "Panel", "Fence", "Wheel", "Tyre", "Plant", "Bar"];
+
+// "Brick 2 x 4" 와 "2x4" 가 서로 찾아지게 숫자 사이 x 의 공백을 없앤다.
+const searchKey = (s) => String(s).toLowerCase().replace(/(\d)\s*x\s*(?=\d)/g, "$1x");
+const naturalId = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+
+async function loadCatalog() {
+  try {
+    const list = await (await fetch("/lego-api/parts.json")).json();
+    catalog = list.map((p) => ({ ...p, key: searchKey(`${p.id} ${p.name} ${p.category}`) })).sort((a, b) => naturalId(a.id, b.id));
+    const counts = new Map();
+    for (const p of catalog) if (!p.decorated) counts.set(p.category, (counts.get(p.category) || 0) + 1);
+    const cats = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    $("catCat").innerHTML = `<option value="*common">자주 쓰는 부품</option><option value="*all">전체</option>`
+      + cats.map(([c, n]) => `<option value="${esc(c)}">${esc(c)} (${n})</option>`).join("");
+    catalogState = "ready";
+  } catch (err) {
+    catalogState = "error";
+    $("catList").innerHTML = `<div id="catEmpty" class="err">부품 목록을 읽지 못했어요: ${esc(err.message || err)}</div>`;
+    return;
+  }
+  renderCatalog();
+}
+
+function renderCatalog() {
+  const list = $("catList");
+  if (catalogState !== "ready") {
+    list.innerHTML = `<div id="catEmpty">${library === "ready" ? "부품 목록을 만드는 중…" : "부품 라이브러리를 내려받으면 목록이 나와요."}</div>`;
+    $("catCount").textContent = "";
+    return;
+  }
+  const cat = $("catCat").value;
+  const deco = $("catDeco").checked;
+  const words = searchKey($("catSearch").value).split(/\s+/).filter(Boolean);
+  const commonRank = (c) => { const i = COMMON.indexOf(c); return i < 0 ? 99 : i; };
+
+  let hits = catalog.filter((p) =>
+    (deco || !p.decorated)
+    // 검색어가 있으면 분류와 상관없이 찾는다.
+    && (words.length ? true : cat === "*all" || (cat === "*common" ? commonRank(p.category) < 99 : p.category === cat))
+    && words.every((w) => p.key.includes(w)));
+
+  if (words.length) {
+    // 번호가 같은 것 > 번호로 시작 > 이름이 검색어로 시작 > 자주 쓰는 분류 > 짧은 이름. 듀플로·Mursten 등은 직접 찾을 때만 위로.
+    const q = words.join(" ");
+    const special = /duplo|primo|mursten|quatro|fabuland|znap|constraction/;
+    const wantSpecial = special.test(q);
+    const score = (p) => {
+      const id = p.id.toLowerCase(), name = searchKey(p.name);
+      return (id === q ? 0 : id.startsWith(q) ? 1 : name.startsWith(q) ? 2 : 3) + (!wantSpecial && special.test(name) ? 10 : 0);
+    };
+    hits.sort((a, b) => score(a) - score(b) || commonRank(a.category) - commonRank(b.category)
+      || a.name.length - b.name.length || naturalId(a.id, b.id));
+  } else {
+    // 분류 안에서는 이름순(Brick 1 x 1, 1 x 2, …)이 찾기 쉽다.
+    hits.sort((a, b) => commonRank(a.category) - commonRank(b.category) || naturalId(a.name, b.name) || naturalId(a.id, b.id));
+  }
+
+  $("catCount").textContent = `${hits.length.toLocaleString()}개`;
+  const owned = new Set(inventory.map((i) => i.part.toLowerCase()));
+  list.innerHTML = hits.slice(0, CAT_LIMIT).map((p) => `
+    <div class="cat ${p.id === catSelected ? "sel" : ""} ${owned.has(p.id.toLowerCase()) ? "have" : ""}" data-id="${esc(p.id)}" title="${esc(p.name)} — 누르면 3D로 보기, 두 번 누르면 내 부품에 추가">
+      ${thumbImg(p.id, THUMB_COLOR)}
+      <div class="nm"><b>${esc(p.id)}</b> <small>${esc(p.category)}</small><span>${esc(p.name)}</span></div>
+      <button data-add="${esc(p.id)}" title="고른 색·개수로 내 부품에 추가">＋</button>
+    </div>`).join("")
+    + (hits.length > CAT_LIMIT ? `<div id="catMore">${CAT_LIMIT}개까지 보여요. 검색어로 좁혀 보세요.</div>` : "")
+    + (hits.length ? "" : `<div id="catEmpty">찾는 부품이 없어요.</div>`);
+  observeThumbs(list);
+}
+
+let catTimer = 0;
+$("catSearch").addEventListener("input", () => { clearTimeout(catTimer); catTimer = setTimeout(renderCatalog, 120); });
+$("catCat").addEventListener("change", () => { $("catSearch").value = ""; renderCatalog(); });
+$("catDeco").addEventListener("change", renderCatalog);
+
+// 지금 색 칸의 색. 비었거나 모르는 색이면 회색으로 미리 본다.
+const previewColor = () => resolveColor($("colorIn").value) ?? 71;
+
+function selectCatalogPart(id) {
+  catSelected = id;
+  const p = catalog.find((x) => x.id === id);
+  $("partIn").value = id;
+  $("partDesc").classList.remove("bad");
+  $("partDesc").textContent = p ? `${p.name} · 색과 개수를 고르고 추가` : "";
+  $("catList").querySelectorAll(".cat").forEach((el) => el.classList.toggle("sel", el.dataset.id === id));
+  selectedPart = -1;
+  renderInventory();
+  previewPartId(id, previewColor());
+}
+
+function addFromCatalog(id) {
+  selectCatalogPart(id);
+  $("addForm").requestSubmit();
+}
+
+$("catList").addEventListener("click", (e) => {
+  const add = e.target.closest("[data-add]");
+  if (add) return addFromCatalog(add.dataset.add);
+  const row = e.target.closest(".cat");
+  if (row) selectCatalogPart(row.dataset.id);
+});
+$("catList").addEventListener("dblclick", (e) => {
+  const row = e.target.closest(".cat");
+  if (row && !e.target.closest("[data-add]")) addFromCatalog(row.dataset.id);
+});
+
+// ── 키보드: 목록에서 ↑/↓ 로 줄 고르기, Home/End/PageUp/PageDown, Enter 로 추가.
+// 줄을 빨리 넘길 때는 3D 미리 보기를 조금 늦춰 마지막 줄만 그린다.
+function moveSelection(listEl, rowSel, currentEl, key) {
+  const rows = [...listEl.querySelectorAll(rowSel)];
+  if (!rows.length) return null;
+  const i = currentEl ? rows.indexOf(currentEl) : -1;
+  const page = Math.max(1, Math.floor(listEl.clientHeight / (rows[0].offsetHeight || 28)) - 1);
+  const next = {
+    ArrowDown: i < 0 ? 0 : i + 1, ArrowUp: i < 0 ? 0 : i - 1,
+    PageDown: i + page, PageUp: i - page, Home: 0, End: rows.length - 1,
+  }[key];
+  const row = rows[Math.min(rows.length - 1, Math.max(0, next))];
+  row.scrollIntoView({ block: "nearest" });
+  return row;
+}
+
+const NAV_KEYS = ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End"];
+let navTimer = 0;
+const later = (fn) => { clearTimeout(navTimer); navTimer = setTimeout(fn, 120); };
+
+$("catList").tabIndex = 0;
+$("catList").addEventListener("keydown", (e) => {
+  if (NAV_KEYS.includes(e.key)) {
+    e.preventDefault();
+    if (e.key === "ArrowUp" && $("catList").querySelector(".cat")?.classList.contains("sel")) return $("catSearch").focus();
+    const row = moveSelection($("catList"), ".cat", $("catList").querySelector(".cat.sel"), e.key);
+    if (!row) return;
+    // 줄 표시는 바로, 미리 보기는 잠깐 뒤에.
+    catSelected = row.dataset.id;
+    $("catList").querySelectorAll(".cat").forEach((el) => el.classList.toggle("sel", el === row));
+    later(() => selectCatalogPart(row.dataset.id));
+  } else if (e.key === "Enter" && catSelected) {
+    e.preventDefault();
+    clearTimeout(navTimer);
+    addFromCatalog(catSelected);
+  }
+});
+
+// 검색 칸: ↓ 는 목록으로(첫 줄 고르기), Enter 는 맨 위 부품을 고르고 색 칸으로.
+$("catSearch").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    renderCatalog();
+    const first = $("catList").querySelector(".cat");
+    if (!first) return;
+    $("catList").focus();
+    selectCatalogPart(first.dataset.id);
+    first.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    renderCatalog();
+    const first = $("catList").querySelector(".cat");
+    if (first) { selectCatalogPart(first.dataset.id); $("colorIn").focus(); }
+  }
+});
+
+// 목록을 마우스로 눌러도 키보드로 이어서 움직일 수 있게 초점을 준다.
+$("catList").addEventListener("mousedown", (e) => { if (!e.target.closest("button")) setTimeout(() => $("catList").focus()); });
+
+// 내 부품 목록도 ↑/↓ 로 고른다. Delete 는 지우기.
+$("invList").tabIndex = 0;
+$("invList").addEventListener("keydown", (e) => {
+  if (e.target.matches("input")) return;
+  if (NAV_KEYS.includes(e.key)) {
+    e.preventDefault();
+    const row = moveSelection($("invList"), ".item", $("invList").querySelector(".item.sel"), e.key);
+    if (!row) return;
+    selectedPart = +row.dataset.i;
+    $("invList").querySelectorAll(".item").forEach((el) => el.classList.toggle("sel", el === row));
+    later(() => previewPart(+row.dataset.i));
+  } else if (e.key === "Delete" && selectedPart >= 0) {
+    e.preventDefault();
+    inventory.splice(selectedPart, 1);
+    selectedPart = Math.min(selectedPart, inventory.length - 1);
+    saveInventory();
+    renderInventory();
+    if (selectedPart >= 0) previewPart(selectedPart);
+  }
+});
+$("invList").addEventListener("mousedown", (e) => { if (!e.target.closest("button, input")) setTimeout(() => $("invList").focus()); });
+
+// 색을 바꾸면 고른 부품을 그 색으로 다시 보여 준다.
+$("colorIn").addEventListener("change", () => {
+  if (catSelected && $("partIn").value.trim() === catSelected && resolveColor($("colorIn").value) !== null) previewPartId(catSelected, previewColor());
+});
+
 // ───────────────────────── 라이브러리
 
 function renderLibrary(progress = 0, error = "") {
@@ -397,6 +717,8 @@ async function libraryReady() {
     return;
   }
   renderInventory();
+  renderCatalog();
+  post({ type: "catalog" });
   if (current) showDesign(current);
   else viewMessage("왼쪽 부품을 누르면 3D로 보여요.<br/>오른쪽에서 Claude에게 추천·설계를 받아 보세요.");
 }
@@ -534,6 +856,7 @@ function modelLines(ldraw) {
 }
 
 async function showDesign(d) {
+  previewToken++;
   current = d;
   selectedPart = -1;
   check = null;
@@ -767,6 +1090,7 @@ webview?.addEventListener("message", (e) => {
       library = msg.library;
       renderLibrary();
       renderInventory();
+      renderCatalog();
       renderOut();
       if (library === "ready") libraryReady();
       else viewMessage("3D로 그리려면 왼쪽에서 LDraw 부품 라이브러리를 내려받으세요.");
@@ -779,6 +1103,12 @@ webview?.addEventListener("message", (e) => {
       break;
     }
     case "claude-start":
+      break;
+    case "catalog-ready":
+      if (msg.error) {
+        catalogState = "error";
+        $("catList").innerHTML = `<div id="catEmpty" class="err">부품 목록을 만들지 못했어요: ${esc(msg.error)}</div>`;
+      } else loadCatalog();
       break;
     case "delta":
       if (!busy) break;

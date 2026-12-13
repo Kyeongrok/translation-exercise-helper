@@ -7,7 +7,7 @@
     :root { color-scheme: dark; --bg: #1e1e1e; --panel: #252526; --line: #3c3c3c; --text: #d4d4d4; --dim: #8a8a8a; --accent: #0e639c; --warn: #e5a54b; --err: #f48771; --ok: #6cc08b; }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.6 "Malgun Gothic", "Segoe UI", sans-serif; }
-    body { display: grid; grid-template-columns: 320px 1fr 390px; height: 100%; }
+    body { display: grid; grid-template-columns: 360px 1fr 390px; height: 100%; }
     section { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
     #inv { border-right: 1px solid var(--line); }
     #ai { border-left: 1px solid var(--line); }
@@ -45,7 +45,32 @@
     details textarea { height: 90px; margin-top: 6px; font-family: Consolas, monospace; font-size: 12px; }
     details .row { margin-top: 4px; }
     #bulkMsg { font-size: 12px; color: var(--dim); white-space: pre-wrap; }
-    #invList { border-top: 1px solid var(--line); }
+    #invList { border-top: 1px solid var(--line); flex: 1; }
+    #invHead { border-top: 1px solid var(--line); }
+
+    /* 부품 목록(카탈로그) */
+    #catBar { padding: 0 12px 6px; display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+    #catBar input[type=search] { grid-column: 1 / -1; min-width: 0; }
+    #catBar select { background: #2a2a2a; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; color: inherit; font: inherit; min-width: 0; }
+    #catBar label { display: flex; align-items: center; gap: 4px; color: var(--dim); font-size: 12px; white-space: nowrap; }
+    #catList { flex: 2; border-top: 1px solid var(--line); outline: none; }
+    #catList:focus .cat.sel, #invList:focus .item.sel { box-shadow: inset 2px 0 0 #4fc1ff; }
+    #invList { outline: none; }
+    .cat { display: flex; align-items: center; gap: 10px; padding: 3px 8px 3px 10px; border-bottom: 1px solid #2a2a2a; cursor: pointer; }
+    .cat:hover { background: #2a2d2e; }
+    .cat.sel { background: #04395e; }
+    .cat .nm { flex: 1; min-width: 0; line-height: 1.4; }
+    .cat b { font-weight: 600; color: #e6e6e6; }
+    .cat span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #c8c8c8; }
+    .cat small { color: var(--dim); font-size: 11px; }
+    img.thumb { width: 48px; height: 48px; flex: none; border-radius: 4px; background: #262626; object-fit: contain; }
+    img.thumb.none { visibility: hidden; }
+    .item img.thumb { width: 40px; height: 40px; }
+    .cat button { padding: 0 8px; line-height: 20px; visibility: hidden; }
+    .cat:hover button, .cat.sel button { visibility: visible; }
+    .cat.have b::after { content: " ✓"; color: var(--ok); font-weight: normal; }
+    #catMore, #catEmpty { padding: 10px 12px; color: var(--dim); font-size: 12px; text-align: center; }
+    #addForm { border-top: 1px solid var(--line); padding-top: 8px; }
     .item { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid #2c2c2c; cursor: pointer; }
     .item:hover { background: #2a2d2e; }
     .item.sel { background: #04395e; }
@@ -100,14 +125,20 @@
 </head>
 <body>
   <section id="inv">
-    <h2>내 부품 <small id="invTotal"></small></h2>
+    <h2>부품 목록 <small id="catCount"></small></h2>
     <div id="banner" hidden></div>
+    <div id="catBar">
+      <input id="catSearch" type="search" placeholder="번호·이름 검색 (예: 3001, brick 2x4)  ↓ 목록으로" autocomplete="off" />
+      <select id="catCat" title="분류"></select>
+      <label title="무늬·스티커가 있는 부품도 보기"><input id="catDeco" type="checkbox" /> 무늬</label>
+    </div>
+    <div id="catList" class="scroll"></div>
     <form id="addForm" autocomplete="off">
       <input id="partIn" placeholder="부품 번호 (예: 3001)" />
       <input id="colorIn" list="colorList" placeholder="색 (Red, 빨강, 4)" />
       <input id="qtyIn" type="number" min="1" value="1" title="개수" />
       <div id="partDesc"></div>
-      <button class="primary" type="submit">추가</button>
+      <button class="primary" type="submit">내 부품에 추가</button>
     </form>
     <datalist id="colorList"></datalist>
     <details id="bulk">
@@ -116,6 +147,7 @@
       <div class="row"><button id="bulkBtn">넣기</button> <button id="exportBtn" class="link" type="button">목록 복사</button></div>
       <div id="bulkMsg"></div>
     </details>
+    <h2 id="invHead">내 부품 <small id="invTotal"></small></h2>
     <div id="invList" class="scroll"></div>
   </section>
 

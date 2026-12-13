@@ -46,6 +46,18 @@ public sealed class LegoWindow : HelperWindow
         pane.DownloadRequested += () => _ = DownloadAsync();
         pane.AskRequested += ask => _ = AskAsync(ask);
         pane.CancelRequested += () => _ask?.Cancel();
+        pane.CatalogRequested += async () =>
+        {
+            try
+            {
+                var path = await Task.Run(library.EnsureCatalog);
+                pane.CatalogReady(path is null ? "부품 라이브러리가 없습니다." : null);
+            }
+            catch (Exception ex)
+            {
+                pane.CatalogReady(ex.Message);
+            }
+        };
 
         Loaded += async (_, _) => await pane.InitializeAsync();
     }
