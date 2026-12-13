@@ -21,6 +21,16 @@ public static class AppPaths
     public static string Layout => Path.Combine(Data, "layout.xml");
     public static string TutorPrompt => Path.Combine(Data, "tutor-prompt.md");
 
+    /// <summary>레고: 부품 목록·설계 기록·설정.</summary>
+    public static string Lego => Path.Combine(Data, "lego.json");
+
+    /// <summary>레고 설계 지시문(시스템 프롬프트). 직접 고쳐 쓸 수 있다.</summary>
+    public static string LegoPrompt => Path.Combine(Data, "lego-prompt.md");
+
+    /// <summary>LDraw 공식 부품 라이브러리(complete.zip). 처음 쓸 때 내려받아 풀지 않고 그대로 읽는다.</summary>
+    public static string LDrawZip { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TranslationHelper", "ldraw-complete.zip");
+
     /// <summary>앱과 함께 배포되는 웹 화면 폴더(bin\...\Web).</summary>
     public static string WebRoot { get; } = Path.Combine(AppContext.BaseDirectory, "Web");
 

@@ -17,5 +17,6 @@
 
     <ItemGroup>
         <ProjectReference Include="..\TranslationHelper.Forms\TranslationHelper.Forms.csproj" />
+        <ProjectReference Include="..\TranslationHelper.Lego\TranslationHelper.Lego.csproj" />
     </ItemGroup>
 </Project>

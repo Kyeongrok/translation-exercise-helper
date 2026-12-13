@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net8.0-windows</TargetFramework>
+        <Nullable>enable</Nullable>
+        <UseWPF>true</UseWPF>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\TranslationHelper.Main\TranslationHelper.Main.csproj" />
+        <ProjectReference Include="..\TranslationHelper.Support\TranslationHelper.Support.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!--  레고 화면(three.js 3D 뷰어). web/ 에서 npm run build 로 만든 결과를 그대로 싣는다. 앱의 Web\lego 로 나간다.  -->
+        <Content Include="Web\**\*" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+</Project>

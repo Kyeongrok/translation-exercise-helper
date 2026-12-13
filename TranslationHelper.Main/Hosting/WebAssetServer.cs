@@ -31,7 +31,11 @@ public sealed class WebAssetServer
         [".pdf"] = "application/pdf",
         [".ttf"] = "font/ttf",
         [".otf"] = "font/otf",
+        [".dat"] = "text/plain; charset=utf-8",
+        [".ldr"] = "text/plain; charset=utf-8",
     };
+
+    private readonly List<(string Prefix, Func<string, Stream?> Open)> _routes = [];
 
     private Task<CoreWebView2Environment>? _environment;
     private string? _pdfPath;
@@ -64,6 +68,12 @@ public sealed class WebAssetServer
         return $"{Origin}/pdfjs/web/viewer.html?file={file}";
     }
 
+    /// <summary>
+    /// /{prefix}/... 요청을 open 에 맡긴다(예: 레고 부품 라이브러리 zip). open 은 prefix 뒤 경로를 받아 내용 스트림을, 없으면 null 을 돌려준다.
+    /// </summary>
+    public void MapRoute(string prefix, Func<string, Stream?> open)
+        => _routes.Add(($"/{prefix.Trim('/')}/", open));
+
     public static string PageUrl(string name) => $"{Origin}/{name}/index.html";
 
     private void Respond(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs e)
@@ -71,6 +81,18 @@ public sealed class WebAssetServer
         try
         {
             var path = Uri.UnescapeDataString(new Uri(e.Request.Uri).AbsolutePath);
+            foreach (var (prefix, open) in _routes)
+            {
+                if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var content = open(path[prefix.Length..]);
+                e.Response = content is null
+                    ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
+                    : core.Environment.CreateWebResourceResponse(content, 200, "OK",
+                        $"Content-Type: {Mime.GetValueOrDefault(Path.GetExtension(path), "application/octet-stream")}\r\nCache-Control: max-age=86400");
+                return;
+            }
+
             var file = Resolve(path);
             if (file is null || !File.Exists(file))
             {

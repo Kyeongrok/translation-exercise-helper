@@ -72,6 +72,21 @@ dotnet run --project TranslationHelper/TranslationHelper.csproj
 
 창으로 돌아올 때 번역 파일이 다른 곳(Zed 등)에서 바뀌었으면 다시 불러온다. 이 앱에서 저장 안 한 변경이 있으면 다시 불러오지 않고 경고만 띄운다.
 
+## 레고 추천
+
+실행하면 처음에 **번역 연습**과 **레고 추천** 중 고른다(1/2 키). `TranslationHelper.exe --mode lego`(또는 `translation`)로 건너뛸 수 있다.
+
+| 칸 | 하는 일 |
+|---|---|
+| 내 부품 | 부품 번호·색·개수를 넣는다. 번호는 LDraw 번호(대개 레고·BrickLink 번호와 같다, 예: 3001 = 2x4 브릭). 색은 `Red`, `Light Bluish Grey`, `빨강`, LDraw 코드(`4`) 모두 된다. **여러 줄 붙여넣기**에 `3001 Red 4` 꼴로 한꺼번에 넣을 수 있다. 줄을 누르면 그 부품을 3D로 본다. |
+| 3D 뷰어 | three.js + LDraw. 끌어서 돌리고 휠로 확대한다. **단계** 막대로 조립 순서를 따라간다. |
+| 추천 | **아이디어 추천**: Claude가 가진 부품으로 만들 수 있는 것을 몇 가지 고른다. **바로 설계**(Ctrl+Enter): Claude가 LDraw 모델을 짜서 3D로 그린다. |
+
+- 처음 쓸 때 [LDraw 공식 부품 라이브러리](https://library.ldraw.org)(complete.zip, 약 140MB)를 내려받는다. `%LocalAppData%\TranslationHelper\ldraw-complete.zip`에 두고 풀지 않은 채 읽는다.
+- Claude에게는 부품마다 라이브러리에서 잰 실제 크기를 같이 보낸다.
+- 설계가 오면 쓴 개수와 가진 개수를 비교하고, 서로 겹친 부품을 찾는다. 문제가 있으면 **문제 고쳐 달라고 하기**로 같은 대화에서 고친 모델을 받는다.
+- 설계는 `.ldr`로 저장해 BrickLink Studio 등에서 열 수 있다.
+
 ## 설정 폴더 (`%AppData%\TranslationHelper`)
 
 타이틀바의 **설정 폴더** 버튼으로 연다.
@@ -82,6 +97,8 @@ dotnet run --project TranslationHelper/TranslationHelper.csproj
 | `history.json` | 교정 기록 |
 | `settings.json` | 마지막으로 연 파일, 모델, 창 위치, 오디오 재생목록과 들은 위치. `Tutor.ClaudePath`로 claude 경로를 직접 지정할 수 있다. |
 | `layout.xml` | 칸 배치 |
+| `lego.json` | 레고: 가진 부품, 설계 기록, 창 위치. `Claude.Model`로 모델을 바꾼다(기본 opus). |
+| `lego-prompt.md` | 레고 설계 지시문. 지우면 기본값으로 다시 만든다. |
 
 claude는 `claude-work` 빈 폴더에서 도구, MCP, 사용자 설정(훅 등)을 모두 끈 채로 실행된다(`--tools "" --strict-mcp-config --setting-sources ""`).
 모델은 타이틀바에서 고른다(opus / sonnet / haiku).
@@ -90,11 +107,12 @@ claude는 `claude-work` 빈 폴더에서 도구, MCP, 사용자 설정(훅 등)�
 
 | 프로젝트 | 역할 |
 |---|---|
-| `TranslationHelper` | 진입점(`Starter`), Generic Host DI 설정(`App`) |
+| `TranslationHelper` | 진입점(`Starter`), Generic Host DI 설정과 시작 화면 고르기(`App`, `ModeWindow`) |
 | `TranslationHelper.Forms` | 화면(`MainWindow` + `Themes/UI/Views/MainWindow.xaml`의 AvalonDock 배치), `MainWindowViewModel`, `AppSettings` |
 | `TranslationHelper.Main` | `Hosting/WebAssetServer`: 모든 웹 화면과 PDF를 `https://app.local`로 서빙. `Panes/`: PDF·에디터·교정 WebView2 래퍼. `Tutor/`: `claude -p` 호출과 지시문. `History/`: 기록 저장. `Input/`: 한/영 전환 |
+| `TranslationHelper.Lego` | 레고 추천 창(`LegoWindow`), 화면(`LegoPane`), LDraw 라이브러리 내려받기·서빙(`LDrawLibrary`, `/ldraw/`), 지시문(`LegoPrompt`), 저장(`LegoStore`) |
 | `TranslationHelper.Support` | 커스텀 창(`HelperWindow`). WebView2가 투명 창에서는 그려지지 않아서 `AllowsTransparency=false`로 둔다. |
-| `web/` | 에디터·교정 화면 소스(`src/`). 빌드 결과는 `TranslationHelper.Main/Web`에 커밋돼 있어서 npm 없이 `dotnet build`만으로 돈다. |
+| `web/` | 에디터·교정·레고 화면 소스(`src/`). 빌드 결과는 `TranslationHelper.Main/Web`, `TranslationHelper.Lego/Web`에 커밋돼 있어서 npm 없이 `dotnet build`만으로 돈다. |
 
 웹 화면을 고쳤으면 다시 빌드한다.
 

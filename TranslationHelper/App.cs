@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using TranslationHelper.Forms;
 using TranslationHelper.Forms.UI.Views;
 using TranslationHelper.Forms.ViewModels;
+using TranslationHelper.Lego;
 using TranslationHelper.Main.History;
 using TranslationHelper.Main.Hosting;
 using TranslationHelper.Main.Panes;
@@ -25,7 +26,37 @@ public class App : Application
 
         AppServices.Current = _host.Services;
 
-        _host.Services.GetRequiredService<MainWindow>().Show();
+        // 시작할 때 번역 연습과 레고 추천 중 고른다. --mode translation|lego 로 건너뛸 수 있다.
+        var settings = _host.Services.GetRequiredService<AppSettings>();
+        var mode = ModeFromArgs(e.Args);
+        if (mode is null)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var chooser = new ModeWindow(settings.LastMode);
+            chooser.ShowDialog();
+            mode = chooser.Choice;
+            if (mode is null)
+            {
+                Shutdown();
+                return;
+            }
+            settings.LastMode = mode;
+            settings.Save();
+        }
+
+        Window window = mode == ModeWindow.Lego
+            ? _host.Services.GetRequiredService<LegoWindow>()
+            : _host.Services.GetRequiredService<MainWindow>();
+        MainWindow = window;
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        window.Show();
+    }
+
+    private static string? ModeFromArgs(string[] args)
+    {
+        var i = Array.FindIndex(args, a => a is "--mode" or "-m");
+        var value = i >= 0 && i + 1 < args.Length ? args[i + 1].ToLowerInvariant() : null;
+        return value is ModeWindow.Translation or ModeWindow.Lego ? value : null;
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -48,5 +79,11 @@ public class App : Application
         services.AddSingleton<AudioPlayerViewModel>();
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();
+
+        // 레고 추천. 웹 서버와 Claude 호출은 번역 쪽과 같은 것을 쓴다.
+        services.AddSingleton(_ => LegoStore.Load());
+        services.AddSingleton<LDrawLibrary>();
+        services.AddSingleton<LegoPane>();
+        services.AddSingleton<LegoWindow>();
     }
 }

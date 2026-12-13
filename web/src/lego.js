@@ -1,0 +1,799 @@
+// 레고 추천 화면. 가진 부품 목록, three.js 3D 뷰어(LDraw), Claude 추천·설계를 한 화면에 둔다.
+//   호스트 → 화면: init {inventory, designs, library}, library {state, progress, error},
+//                   claude-start {kind}, delta {text}, claude-done {kind, text, sessionId, error, cancelled}
+//   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel
+// 부품 파일과 색 정의는 호스트가 /ldraw/ 아래로 내준다(LDraw 공식 라이브러리 zip).
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { LDrawLoader } from "three/addons/loaders/LDrawLoader.js";
+import { LDrawConditionalLineMaterial } from "three/addons/materials/LDrawConditionalLineMaterial.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const webview = window.chrome?.webview;
+const post = (msg) => webview?.postMessage(msg);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+// ───────────────────────── 상태
+
+let inventory = [];          // [{part, color, qty}]
+let designs = [];            // [{id, title, request, explanation, ldraw, sessionId, createdAt}]
+let library = "missing";     // missing | downloading | ready
+let colors = new Map();      // code → {code, name, hex}
+let ideas = [];              // 마지막 아이디어 추천
+let current = null;          // 지금 보는 설계
+let check = null;            // current 의 검사 결과
+let selectedPart = -1;       // 미리 보는 부품 줄
+let busy = null;             // 진행 중인 Claude 요청 {kind, title, request, text, designId}
+let lastError = "";
+
+// 부품 번호 → Promise<{description, min, max} | {missing: true}>
+const partInfo = new Map();
+
+// ───────────────────────── 색
+
+// 한국어로 적어도 알아듣게. 값은 LDraw 색 코드.
+const KOREAN_COLORS = {
+  검정: 0, 검은색: 0, 까망: 0, 파랑: 1, 파란색: 1, 초록: 2, 녹색: 2, 초록색: 2, 빨강: 4, 빨간색: 4, 갈색: 70,
+  회색: 71, 밝은회색: 71, 진회색: 72, 어두운회색: 72, 흰색: 15, 하양: 15, 노랑: 14, 노란색: 14, 주황: 25, 주황색: 25,
+  분홍: 13, 핑크: 13, 보라: 22, 보라색: 22, 황갈색: 19, 베이지: 19, 하늘색: 9, 연두: 10, 연두색: 10, 투명: 47, 라임: 27,
+};
+
+const normName = (s) => String(s).toLowerCase().replace(/[\s_\-]/g, "");
+
+function resolveColor(text) {
+  const t = String(text ?? "").trim();
+  if (!t) return null;
+  const paren = t.match(/\((\d+)\)\s*$/);
+  if (paren && colors.has(+paren[1])) return +paren[1];
+  if (/^\d+$/.test(t)) return colors.size === 0 || colors.has(+t) ? +t : null;
+  const n = normName(t);
+  if (n in KOREAN_COLORS) return KOREAN_COLORS[n];
+  for (const c of colors.values()) if (normName(c.name) === n) return c.code;
+  // Light Gray, Bright Red 처럼 다른 이름도 조금 받아 준다.
+  const alias = { lightgray: 71, lightgrey: 71, darkgray: 72, darkgrey: 72, brightred: 4, brightblue: 1, brightyellow: 14, brown: 70, gray: 71, grey: 71, beige: 19 };
+  return alias[n] ?? null;
+}
+
+const colorName = (code) => colors.get(code)?.name.replace(/_/g, " ") ?? `색 ${code}`;
+const colorHex = (code) => colors.get(code)?.hex ?? "#888";
+
+async function loadColors() {
+  const text = await (await fetch("/ldraw/LDConfig.ldr")).text();
+  colors = new Map();
+  for (const m of text.matchAll(/^0\s+!COLOUR\s+(\S+)\s+CODE\s+(\d+)\s+VALUE\s+(#[0-9A-Fa-f]{6})/gm)) {
+    const code = +m[2];
+    if (code === 16 || code === 24) continue; // 상속색·외곽선색
+    colors.set(code, { code, name: m[1], hex: m[3] });
+  }
+  $("colorList").innerHTML = [...colors.values()]
+    .map((c) => `<option value="${esc(c.name.replace(/_/g, " "))} (${c.code})"></option>`)
+    .join("");
+}
+
+// ───────────────────────── 3D 뷰어
+
+const wrap = $("canvasWrap");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+wrap.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1e1e1e);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const grid = new THREE.GridHelper(640, 32, 0x444444, 0x2e2e2e); // 20 LDU(스터드 하나) 칸
+scene.add(grid);
+
+const camera = new THREE.PerspectiveCamera(40, 1, 1, 20000);
+camera.position.set(260, 220, 320);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const loader = new LDrawLoader();
+loader.setConditionalLineMaterial(LDrawConditionalLineMaterial);
+loader.setPartsLibraryPath("/ldraw/");
+let materialsLoaded = null;
+const ensureMaterials = () => (materialsLoaded ??= loader.preloadMaterials("/ldraw/LDConfig.ldr"));
+
+let model = null; // 화면에 있는 그룹
+
+function resize() {
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / Math.max(h, 1);
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(wrap);
+resize();
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+function viewMessage(html) { $("viewMsg").innerHTML = html || ""; }
+
+function parseLdraw(text) {
+  return new Promise((resolve, reject) => loader.parse(text, resolve, reject));
+}
+
+function showGroup(group, title) {
+  if (model) {
+    scene.remove(model);
+    model.traverse((o) => o.geometry?.dispose());
+  }
+  model = group;
+  group.rotation.x = Math.PI; // LDraw 는 -Y 가 위
+  scene.add(group);
+  $("viewTitle").textContent = title || "";
+
+  const steps = group.userData.numBuildingSteps || 1;
+  const step = $("step");
+  step.max = steps - 1;
+  step.value = steps - 1;
+  step.disabled = steps <= 1;
+  applyStep();
+  fit();
+}
+
+function applyStep() {
+  const step = +$("step").value;
+  const steps = model?.userData.numBuildingSteps || 1;
+  $("stepLabel").textContent = steps > 1 ? `${step + 1} / ${steps}` : "";
+  model?.traverse((c) => {
+    if (c.isGroup && c !== model) c.visible = (c.userData.buildingStep ?? 0) <= step;
+  });
+}
+$("step").addEventListener("input", applyStep);
+
+function fit() {
+  if (!model) return;
+  const box = new THREE.Box3().setFromObject(model);
+  if (box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  grid.position.y = box.min.y;
+  const radius = Math.max(size.length() / 2, 30);
+  const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
+  const dir = new THREE.Vector3(0.75, 0.6, 1).normalize();
+  camera.position.copy(center).addScaledVector(dir, dist);
+  controls.target.copy(center);
+  camera.near = dist / 100;
+  camera.far = dist * 20;
+  camera.updateProjectionMatrix();
+}
+$("fitBtn").addEventListener("click", fit);
+
+// ───────────────────────── 부품 정보(이름, 크기)
+
+const partFile = (id) => `${id.toLowerCase().replace(/\.dat$/, "")}.dat`;
+
+function getPartInfo(id) {
+  const key = id.toLowerCase();
+  if (!partInfo.has(key)) partInfo.set(key, fetchPartInfo(key));
+  return partInfo.get(key);
+}
+
+let infoQueue = Promise.resolve();
+async function fetchPartInfo(id) {
+  const res = await fetch(`/ldraw/parts/${partFile(id)}`);
+  if (!res.ok) return { missing: true };
+  const text = await res.text();
+  const first = text.split(/\r?\n/)[0] || "";
+  const description = first.replace(/^0\s+/, "").replace(/\s+/g, " ").trim();
+  // 번호가 바뀐 부품: "0 ~Moved to 6141". 새 번호의 정보를 쓴다.
+  const moved = description.match(/^~Moved to\s+(\S+)/i);
+  if (moved) return { ...(await getPartInfo(moved[1].replace(/\.dat$/i, ""))), movedTo: moved[1].replace(/\.dat$/i, "") };
+  // 크기는 실제로 부품을 읽어 잰다. 한 번에 하나씩(로더 캐시를 같이 쓴다).
+  const measured = infoQueue.then(async () => {
+    try {
+      await ensureMaterials();
+      const g = await parseLdraw(`1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${partFile(id)}\n`);
+      const box = new THREE.Box3().setFromObject(g);
+      g.traverse((o) => o.geometry?.dispose());
+      const r = (v) => Math.round(v * 10) / 10;
+      return box.isEmpty() ? {} : { min: [r(box.min.x), r(box.min.y), r(box.min.z)], max: [r(box.max.x), r(box.max.y), r(box.max.z)] };
+    } catch {
+      return {};
+    }
+  });
+  infoQueue = measured;
+  return { description, ...(await measured) };
+}
+
+// ───────────────────────── 부품 목록
+
+function saveInventory() {
+  post({ type: "save-inventory", items: inventory });
+}
+
+function addItem(part, color, qty) {
+  part = part.trim().replace(/\.dat$/i, "");
+  const existing = inventory.find((i) => i.part.toLowerCase() === part.toLowerCase() && i.color === color);
+  if (existing) existing.qty += qty;
+  else inventory.push({ part, color, qty });
+}
+
+async function renderInventory() {
+  const total = inventory.reduce((s, i) => s + i.qty, 0);
+  $("invTotal").textContent = inventory.length ? `${inventory.length}종 · ${total}개` : "";
+  const list = $("invList");
+  if (!inventory.length) {
+    list.innerHTML = `<div id="invEmpty">부품 번호·색·개수를 넣으세요.<br/>번호는 부품 옆면이나 BrickLink에서<br/>찾을 수 있어요 (예: 3001 = 2x4 브릭).</div>`;
+    return;
+  }
+  list.innerHTML = inventory.map((it, i) => `
+    <div class="item ${i === selectedPart ? "sel" : ""}" data-i="${i}">
+      <span class="swatch" style="background:${colorHex(it.color)}"></span>
+      <div class="name"><b>${esc(it.part)}</b> <span class="muted">${esc(colorName(it.color))}</span><div data-desc="${i}">…</div></div>
+      <input type="number" min="0" value="${it.qty}" data-qty="${i}" title="개수 (0이면 지움)" />
+      <button class="link" data-del="${i}" title="지우기">✕</button>
+    </div>`).join("");
+  if (library !== "ready") {
+    list.querySelectorAll("[data-desc]").forEach((el) => (el.textContent = ""));
+    return;
+  }
+  for (const [i, it] of inventory.entries()) {
+    getPartInfo(it.part).then((info) => {
+      if (info.movedTo && inventory[i] === it) {
+        // 옛 번호는 새 번호로 바꿔 둔다(같은 번호·색이 이미 있으면 합친다).
+        inventory.splice(i, 1);
+        addItem(info.movedTo, it.color, it.qty);
+        saveInventory();
+        renderInventory();
+        return;
+      }
+      const el = list.querySelector(`[data-desc="${i}"]`);
+      if (!el) return;
+      el.textContent = info.missing ? "LDraw 라이브러리에 없는 번호" : info.description;
+      el.classList.toggle("bad", !!info.missing);
+    });
+  }
+}
+
+$("invList").addEventListener("click", (e) => {
+  const del = e.target.closest("[data-del]");
+  if (del) {
+    inventory.splice(+del.dataset.del, 1);
+    selectedPart = -1;
+    saveInventory();
+    renderInventory();
+    return;
+  }
+  if (e.target.matches("input")) return;
+  const row = e.target.closest(".item");
+  if (row) previewPart(+row.dataset.i);
+});
+
+$("invList").addEventListener("change", (e) => {
+  const q = e.target.closest("[data-qty]");
+  if (!q) return;
+  const i = +q.dataset.qty;
+  const qty = Math.max(0, parseInt(q.value, 10) || 0);
+  if (qty === 0) inventory.splice(i, 1);
+  else inventory[i].qty = qty;
+  saveInventory();
+  renderInventory();
+});
+
+async function previewPart(i) {
+  const it = inventory[i];
+  if (!it || library !== "ready") return;
+  selectedPart = i;
+  current = null;
+  renderInventory();
+  renderOut();
+  try {
+    await ensureMaterials();
+    const info = await getPartInfo(it.part);
+    if (info.missing) {
+      viewMessage(`<b>${esc(it.part)}</b> 는 LDraw 라이브러리에 없는 번호예요.`);
+      return;
+    }
+    viewMessage("");
+    showGroup(await parseLdraw(`1 ${it.color} 0 0 0 1 0 0 0 1 0 0 0 1 ${partFile(it.part)}\n`), `${it.part} · ${info.description} · ${colorName(it.color)}`);
+  } catch (err) {
+    viewMessage(`부품을 그리지 못했어요: ${esc(err.message || err)}`);
+  }
+}
+
+// 추가 칸: 번호를 치면 이름을 바로 보여 준다.
+let descTimer = 0;
+$("partIn").addEventListener("input", () => {
+  clearTimeout(descTimer);
+  const id = $("partIn").value.trim();
+  const out = $("partDesc");
+  out.classList.remove("bad");
+  out.textContent = "";
+  if (!id || library !== "ready") return;
+  descTimer = setTimeout(async () => {
+    const info = await getPartInfo(id);
+    if ($("partIn").value.trim() !== id) return;
+    out.textContent = info.missing ? "LDraw 라이브러리에 없는 번호예요"
+      : info.movedTo ? `${info.description} (새 번호 ${info.movedTo}로 넣어요)` : info.description;
+    out.classList.toggle("bad", !!info.missing);
+  }, 250);
+});
+
+$("addForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const part = $("partIn").value.trim();
+  const color = resolveColor($("colorIn").value);
+  const qty = parseInt($("qtyIn").value, 10) || 0;
+  const out = $("partDesc");
+  if (!part) return $("partIn").focus();
+  if (color === null) {
+    out.textContent = "색을 알아듣지 못했어요 (예: Red, 빨강, 4)";
+    out.classList.add("bad");
+    return $("colorIn").focus();
+  }
+  if (qty <= 0) return $("qtyIn").focus();
+  addItem(part, color, qty);
+  saveInventory();
+  renderInventory();
+  $("partIn").value = "";
+  $("qtyIn").value = 1;
+  out.textContent = "";
+  $("partIn").focus();
+});
+
+// 여러 줄: "3001 Red 4", "3001, 빨강, 4", "3001 Light Bluish Grey 4" 모두 받는다.
+$("bulkBtn").addEventListener("click", () => {
+  const lines = $("bulkIn").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const bad = [];
+  let added = 0;
+  for (const line of lines) {
+    const parts = line.split(/[\s,\t]+/).filter(Boolean);
+    if (parts.length < 2) { bad.push(line); continue; }
+    const part = parts[0];
+    let qty = 1, colorWords = parts.slice(1);
+    if (/^\d+$/.test(parts.at(-1)) && parts.length >= 3) {
+      qty = +parts.at(-1);
+      colorWords = parts.slice(1, -1);
+    }
+    const color = resolveColor(colorWords.join(" "));
+    if (color === null || qty <= 0) { bad.push(line); continue; }
+    addItem(part, color, qty);
+    added++;
+  }
+  saveInventory();
+  renderInventory();
+  $("bulkMsg").textContent = `${added}줄 넣음` + (bad.length ? `\n알아듣지 못한 줄:\n${bad.join("\n")}` : "");
+  if (!bad.length) $("bulkIn").value = "";
+});
+
+$("exportBtn").addEventListener("click", async () => {
+  const text = inventory.map((i) => `${i.part} ${colorName(i.color)} ${i.qty}`).join("\n");
+  await navigator.clipboard.writeText(text);
+  $("bulkMsg").textContent = `${inventory.length}줄을 클립보드에 복사했어요`;
+});
+
+// ───────────────────────── 라이브러리
+
+function renderLibrary(progress = 0, error = "") {
+  const banner = $("banner");
+  if (library === "ready") {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  if (library === "downloading") {
+    banner.innerHTML = `<p>LDraw 부품 라이브러리를 내려받는 중… ${Math.round(progress * 100)}%</p><div class="bar"><div style="width:${progress * 100}%"></div></div>`;
+  } else {
+    banner.innerHTML = `<p>3D로 그리고 부품 이름·크기를 알려면 <b>LDraw 공식 부품 라이브러리</b>(약 140MB, 한 번만)가 필요해요.</p>
+      ${error ? `<p class="err">${esc(error)}</p>` : ""}
+      <button class="primary" id="dlBtn">내려받기</button>`;
+    $("dlBtn").addEventListener("click", () => post({ type: "download-library" }));
+  }
+}
+
+async function libraryReady() {
+  try {
+    await loadColors();
+    await ensureMaterials();
+  } catch (err) {
+    viewMessage(`라이브러리를 읽지 못했어요: ${esc(err.message || err)}`);
+    return;
+  }
+  renderInventory();
+  if (current) showDesign(current);
+  else viewMessage("왼쪽 부품을 누르면 3D로 보여요.<br/>오른쪽에서 Claude에게 추천·설계를 받아 보세요.");
+}
+
+// ───────────────────────── Claude 요청
+
+async function partsForPrompt() {
+  const out = [];
+  for (const it of inventory) {
+    const info = library === "ready" ? await getPartInfo(it.part) : {};
+    out.push({
+      part: it.part,
+      color: it.color,
+      colorName: colorName(it.color),
+      qty: it.qty,
+      description: info.missing ? "(LDraw 라이브러리에 없음)" : info.description || "",
+      min: info.min || null,
+      max: info.max || null,
+    });
+  }
+  return out;
+}
+
+async function ask(kind, { title = "", request = "", design = null, problems = [] } = {}) {
+  if (busy) return;
+  if (!inventory.length && kind !== "fix") {
+    lastError = "먼저 왼쪽에 가진 부품을 넣어 주세요.";
+    renderOut();
+    return;
+  }
+  lastError = "";
+  busy = { kind, title, request, text: "", designId: design?.id ?? null, started: Date.now() };
+  if (kind === "ideas") ideas = [];
+  renderOut();
+  post({
+    type: "ask",
+    kind,
+    title,
+    request,
+    sessionId: design?.sessionId ?? "",
+    parts: kind === "fix" ? [] : await partsForPrompt(),
+    problems,
+  });
+}
+
+$("ideasBtn").addEventListener("click", () => ask("ideas", { request: $("req").value }));
+$("designBtn").addEventListener("click", () => ask("design", { request: $("req").value }));
+$("stopBtn").addEventListener("click", () => post({ type: "cancel" }));
+$("req").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); ask("design", { request: $("req").value }); }
+});
+
+function extractBlock(text, langs) {
+  const re = /```([\w-]*)\s*\n([\s\S]*?)```/g;
+  let fallback = null;
+  for (const m of text.matchAll(re)) {
+    if (langs.includes(m[1].toLowerCase())) return { body: m[2], rest: text.replace(m[0], "").trim() };
+    fallback ??= { body: m[2], rest: text.replace(m[0], "").trim() };
+  }
+  // 닫는 ``` 없이 끊긴 경우
+  const open = text.match(new RegExp("```(?:" + langs.join("|") + ")\\s*\\n([\\s\\S]*)$", "i"));
+  if (open) return { body: open[1], rest: text.slice(0, open.index).trim() };
+  return fallback;
+}
+
+function onDone(msg) {
+  const job = busy;
+  busy = null;
+  if (!job) return renderOut();
+  if (msg.cancelled) { lastError = "중지했어요."; return renderOut(); }
+  if (msg.error) { lastError = msg.error; return renderOut(); }
+  const text = msg.text || job.text;
+
+  if (job.kind === "ideas") {
+    const block = extractBlock(text, ["json"]);
+    try {
+      const raw = block ? block.body : text.slice(text.indexOf("["), text.lastIndexOf("]") + 1);
+      ideas = JSON.parse(raw).filter((i) => i && i.title);
+      if (!ideas.length) throw new Error("빈 목록");
+    } catch {
+      lastError = "추천 목록을 읽지 못했어요. 다시 해 보세요.\n\n" + text;
+    }
+    return renderOut();
+  }
+
+  const block = extractBlock(text, ["ldraw", "ldr"]);
+  if (!block || !/^\s*1\s/m.test(block.body)) {
+    lastError = "답에서 LDraw 모델을 찾지 못했어요.\n\n" + text;
+    return renderOut();
+  }
+  const ldraw = block.body.trim() + "\n";
+  const nameLine = ldraw.match(/^0\s+(?!Name:|STEP|!|BFC|Author)(.+)$/m);
+
+  if (job.kind === "fix") {
+    const d = designs.find((x) => x.id === job.designId);
+    if (d) {
+      d.ldraw = ldraw;
+      d.explanation = block.rest || d.explanation;
+      d.sessionId = msg.sessionId || d.sessionId;
+      saveDesigns();
+      showDesign(d);
+      return;
+    }
+  }
+
+  const design = {
+    id: Date.now().toString(36),
+    title: job.title || nameLine?.[1]?.trim() || job.request || "이름 없는 모델",
+    request: job.request,
+    explanation: block.rest,
+    ldraw,
+    sessionId: msg.sessionId || "",
+    createdAt: new Date().toISOString(),
+  };
+  designs.unshift(design);
+  saveDesigns();
+  showDesign(design);
+}
+
+function saveDesigns() {
+  post({ type: "save-designs", designs });
+}
+
+// ───────────────────────── 설계 보기·검사
+
+function modelLines(ldraw) {
+  const lines = [];
+  ldraw.split(/\r?\n/).forEach((line, idx) => {
+    const t = line.trim().split(/\s+/);
+    if (t[0] !== "1" || t.length < 15) return;
+    const file = t.slice(14).join(" ");
+    lines.push({ no: idx + 1, color: +t[1], part: file.replace(/\\/g, "/").replace(/\.dat$/i, "").toLowerCase() });
+  });
+  return lines;
+}
+
+async function showDesign(d) {
+  current = d;
+  selectedPart = -1;
+  check = null;
+  renderInventory();
+  renderOut();
+  if (library !== "ready") {
+    viewMessage("3D로 보려면 왼쪽에서 부품 라이브러리를 내려받으세요.");
+    return;
+  }
+  viewMessage("그리는 중…");
+  try {
+    await ensureMaterials();
+    const lines = modelLines(d.ldraw);
+    const unique = [...new Set(lines.map((l) => l.part))];
+    const infos = new Map(await Promise.all(unique.map(async (p) => [p, await getPartInfo(p)])));
+    const missing = unique.filter((p) => infos.get(p).missing);
+
+    // 라이브러리에 없는 부품 줄은 빼고 그린다(검사에는 남긴다).
+    const kept = lines.filter((l) => !infos.get(l.part).missing);
+    const text = d.ldraw.split(/\r?\n/).filter((line, idx) => {
+      const t = line.trim().split(/\s+/);
+      return t[0] !== "1" || kept.some((l) => l.no === idx + 1);
+    }).join("\n");
+
+    const group = await parseLdraw(text);
+    if (current !== d) return;
+    const overlaps = findOverlaps(group, kept);
+    check = buildCheck(lines, missing, overlaps);
+    viewMessage(kept.length ? "" : "그릴 부품이 없어요.");
+    showGroup(group, d.title);
+    renderOut();
+  } catch (err) {
+    viewMessage(`모델을 그리지 못했어요: ${esc(err.message || err)}`);
+  }
+}
+
+// 부품 상자끼리 많이 겹치면 위치를 잘못 잡은 것. 스터드(윗면 4LDU)와 맞닿은 면은 겹침으로 치지 않는다.
+function findOverlaps(group, lines) {
+  const parts = group.children.filter((c) => c.isGroup);
+  if (parts.length !== lines.length) return [];
+  group.updateMatrixWorld(true);
+  const boxes = parts.map((p) => {
+    const b = new THREE.Box3().setFromObject(p);
+    b.min.y += 4.5; // LDraw 는 -Y 가 위: min.y 가 윗면(스터드 끝)
+    b.expandByScalar(-1.5);
+    return b;
+  });
+  const out = [];
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      if (!boxes[i].intersectsBox(boxes[j])) continue;
+      const inter = boxes[i].clone().intersect(boxes[j]).getSize(new THREE.Vector3());
+      if (Math.min(inter.x, inter.y, inter.z) < 2) continue;
+      out.push([lines[i], lines[j]]);
+      if (out.length >= 12) return out;
+    }
+  }
+  return out;
+}
+
+function buildCheck(lines, missing, overlaps) {
+  const used = new Map();
+  for (const l of lines) {
+    const key = `${l.part}|${l.color}`;
+    used.set(key, (used.get(key) || 0) + 1);
+  }
+  const have = new Map();
+  for (const it of inventory) {
+    const key = `${it.part.toLowerCase()}|${it.color}`;
+    have.set(key, (have.get(key) || 0) + it.qty);
+  }
+  const rows = [...used.entries()].map(([key, n]) => {
+    const [part, color] = key.split("|");
+    return { part, color: +color, used: n, have: have.get(key) || 0 };
+  }).sort((a, b) => (b.used > b.have) - (a.used > a.have) || a.part.localeCompare(b.part));
+
+  const problems = [];
+  for (const r of rows) {
+    if (r.have === 0) problems.push(`${r.part} ${colorName(r.color)}(${r.color}): 가진 목록에 없는 부품·색인데 ${r.used}개 썼음`);
+    else if (r.used > r.have) problems.push(`${r.part} ${colorName(r.color)}(${r.color}): ${r.used}개 썼지만 ${r.have}개만 있음`);
+  }
+  for (const p of missing) problems.push(`${p}.dat: LDraw 라이브러리에 없는 부품 번호`);
+  for (const [a, b] of overlaps) problems.push(`${a.no}번째 줄(${a.part})과 ${b.no}번째 줄(${b.part})이 서로 겹침`);
+  return { rows, missing, overlaps, problems, total: lines.length };
+}
+
+function renderCheck() {
+  if (!check) return `<div class="check muted">검사 중…</div>`;
+  const over = check.rows.filter((r) => r.used > r.have).length;
+  let html = `<div class="check">`;
+  html += check.problems.length
+    ? `<b class="err">문제 ${check.problems.length}개</b>`
+    : `<b class="good">가진 부품으로 만들 수 있어요</b>`;
+  html += ` <span class="muted">· 부품 ${check.total}개</span>`;
+  if (check.overlaps.length || check.missing.length) {
+    html += `<ul>`;
+    for (const p of check.missing) html += `<li class="bad">${esc(p)}.dat 는 라이브러리에 없어 빼고 그렸어요</li>`;
+    for (const [a, b] of check.overlaps) html += `<li class="warn">${a.no}번째 줄과 ${b.no}번째 줄 부품이 겹쳐요</li>`;
+    html += `</ul>`;
+  }
+  html += `<table>${check.rows.map((r) => `
+    <tr class="${r.used > r.have ? "over" : ""}">
+      <td><span class="swatch" style="background:${colorHex(r.color)}"></span></td>
+      <td>${esc(r.part)} <span class="muted">${esc(colorName(r.color))}</span></td>
+      <td class="n">${r.used}</td><td class="n muted">/ ${r.have}</td>
+    </tr>`).join("")}</table>`;
+  if (over) html += `<div class="muted" style="margin-top:4px">빨간 줄: 쓴 개수 / 가진 개수</div>`;
+  return html + `</div>`;
+}
+
+function downloadLdr(d) {
+  const blob = new Blob([d.ldraw], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${d.title.replace(/[\\/:*?"<>|]/g, "_")}.ldr`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ───────────────────────── 오른쪽 칸 그리기
+
+const KIND_LABEL = { ideas: "아이디어를 고르는 중", design: "설계하는 중", fix: "고치는 중" };
+
+function renderOut() {
+  $("ideasBtn").disabled = $("designBtn").disabled = !!busy;
+  $("stopBtn").hidden = !busy;
+  const out = $("out");
+  let html = "";
+
+  if (busy) {
+    html += `<div class="card"><div class="title">${KIND_LABEL[busy.kind]}… <span class="tag">${esc(busy.title || busy.request || "")}</span> <span class="tag" id="elapsed"></span></div>
+      <div class="muted" style="font-size:12px">Claude가 먼저 생각한 뒤 쓰기 시작해요. 설계는 몇 분 걸릴 수 있어요.</div>
+      <div id="stream" class="cursor">${esc(busy.text)}</div></div>`;
+  }
+  if (lastError) html += `<div class="card err">${esc(lastError)}</div>`;
+
+  if (ideas.length) {
+    html += `<h3>추천 아이디어</h3>`;
+    html += ideas.map((idea, i) => `
+      <div class="card">
+        <div class="title">${esc(idea.title)}${idea.difficulty ? `<span class="tag">${esc(idea.difficulty)}</span>` : ""}</div>
+        <p>${esc(idea.description)}</p>
+        <div class="row"><button class="primary" data-build="${i}" ${busy ? "disabled" : ""}>이걸로 설계</button></div>
+      </div>`).join("");
+  }
+
+  if (current) {
+    html += `<h3>지금 보는 설계</h3><div class="card">
+      <div class="title">${esc(current.title)}</div>
+      ${current.explanation ? `<p>${esc(current.explanation)}</p>` : ""}
+      ${renderCheck()}
+      <textarea id="fixReq" placeholder="더 바꾸고 싶은 점 (예: 지붕을 더 높게, 바퀴 추가)"></textarea>
+      <div class="row">
+        <button class="primary" id="fixBtn" ${busy || !current.sessionId ? "disabled" : ""}>${check?.problems.length ? "문제 고쳐 달라고 하기" : "이대로 고쳐 달라고 하기"}</button>
+        <button id="ldrBtn">.ldr 저장</button>
+        <button id="delBtn" class="link">지우기</button>
+      </div>
+    </div>`;
+  }
+
+  if (designs.length) {
+    html += `<h3>설계 기록</h3>`;
+    html += designs.map((d) => `
+      <div class="hist ${d === current ? "sel" : ""}" data-design="${esc(d.id)}">
+        <span>${esc(d.title)}</span><small>${new Date(d.createdAt).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" })}</small>
+      </div>`).join("");
+  }
+
+  if (!html) {
+    html = `<div class="muted" style="padding:18px 4px;line-height:1.9">
+      <b>아이디어 추천</b>: 가진 부품으로 만들 수 있는 것을 몇 가지 골라 줘요.<br/>
+      <b>바로 설계</b>: 적은 것(또는 알아서 고른 것)을 LDraw 모델로 설계해 3D로 그려요.<br/>
+      설계는 가진 부품 개수와 겹침을 검사하고, 문제가 있으면 다시 고쳐 달라고 할 수 있어요.<br/>
+      Ctrl+Enter: 바로 설계</div>`;
+  }
+
+  // 고치기 입력칸에 쓰던 글은 다시 그려도 남긴다.
+  const fixText = $("fixReq")?.value ?? "";
+  out.innerHTML = html;
+  if ($("fixReq")) $("fixReq").value = fixText;
+  const stream = $("stream");
+  if (stream) stream.scrollTop = stream.scrollHeight;
+}
+
+$("out").addEventListener("click", (e) => {
+  const build = e.target.closest("[data-build]");
+  if (build) {
+    const idea = ideas[+build.dataset.build];
+    ask("design", { title: idea.title, request: idea.description });
+    return;
+  }
+  const hist = e.target.closest("[data-design]");
+  if (hist) {
+    const d = designs.find((x) => x.id === hist.dataset.design);
+    if (d) showDesign(d);
+    return;
+  }
+  if (e.target.id === "fixBtn" && current) {
+    ask("fix", { title: current.title, request: $("fixReq").value, design: current, problems: check?.problems ?? [] });
+    return;
+  }
+  if (e.target.id === "ldrBtn" && current) return downloadLdr(current);
+  if (e.target.id === "delBtn" && current) {
+    designs = designs.filter((d) => d !== current);
+    current = null;
+    check = null;
+    saveDesigns();
+    if (model) { scene.remove(model); model = null; }
+    $("viewTitle").textContent = "";
+    $("step").disabled = true;
+    $("stepLabel").textContent = "";
+    renderOut();
+  }
+});
+
+// 진행 중이면 걸린 시간을 보여 준다(생각하는 동안은 글이 안 나온다).
+setInterval(() => {
+  const el = $("elapsed");
+  if (el && busy) el.textContent = `${Math.floor((Date.now() - busy.started) / 1000)}초`;
+}, 1000);
+
+// ───────────────────────── 호스트 메시지
+
+let streamFrame = 0;
+webview?.addEventListener("message", (e) => {
+  const msg = e.data;
+  switch (msg.type) {
+    case "init":
+      inventory = msg.inventory || [];
+      designs = msg.designs || [];
+      library = msg.library;
+      renderLibrary();
+      renderInventory();
+      renderOut();
+      if (library === "ready") libraryReady();
+      else viewMessage("3D로 그리려면 왼쪽에서 LDraw 부품 라이브러리를 내려받으세요.");
+      break;
+    case "library": {
+      const was = library;
+      library = msg.state;
+      renderLibrary(msg.progress, msg.error);
+      if (library === "ready" && was !== "ready") libraryReady();
+      break;
+    }
+    case "claude-start":
+      break;
+    case "delta":
+      if (!busy) break;
+      busy.text += msg.text;
+      if (!streamFrame) streamFrame = requestAnimationFrame(() => {
+        streamFrame = 0;
+        const stream = $("stream");
+        if (stream && busy) { stream.textContent = busy.text; stream.scrollTop = stream.scrollHeight; }
+      });
+      break;
+    case "claude-done":
+      onDone(msg);
+      break;
+  }
+});
+
+renderOut();
+post({ type: "ready" });

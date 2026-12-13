@@ -15,6 +15,9 @@ public sealed class AppSettings
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    /// <summary>시작 창에서 마지막으로 고른 화면(translation, lego). 다음엔 그쪽에 초점을 둔다.</summary>
+    public string LastMode { get; set; } = "translation";
+
     public string LastPdfPath { get; set; } = "";
     public string LastMarkdownPath { get; set; } = "";
 

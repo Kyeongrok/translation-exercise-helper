@@ -1,7 +1,7 @@
 {
   "name": "translation-helper-web",
   "private": true,
-  "description": "WebView2 안에서 도는 에디터(CodeMirror 6 + Vim)와 교정 화면(marked) 번들. 결과는 TranslationHelper.Main/Web 으로 나간다.",
+  "description": "WebView2 안에서 도는 에디터(CodeMirror 6 + Vim)와 교정 화면(marked), 레고 3D 뷰어(three.js) 번들. 결과는 TranslationHelper.Main/Web, TranslationHelper.Lego/Web 으로 나간다.",
   "scripts": {
     "build": "node build.mjs"
   },
@@ -17,6 +17,7 @@
     "@codemirror/theme-one-dark": "^6.0.0",
     "@codemirror/view": "^6.0.0",
     "@replit/codemirror-vim": "^6.4.0",
-    "marked": "^18.2.1"
+    "marked": "^18.2.1",
+    "three": "^0.187.0"
   }
 }

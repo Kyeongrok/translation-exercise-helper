@@ -28,8 +28,10 @@ public sealed class TutorOptions
 /// </summary>
 public sealed class ClaudeTutor
 {
+    /// <param name="systemPromptFile">시스템 프롬프트 파일. 비우면 번역 튜터 지시문(tutor-prompt.md).</param>
     public async Task<TutorReply> AskAsync(
-        string prompt, string? resumeSessionId, TutorOptions options, IProgress<string> onText, CancellationToken token)
+        string prompt, string? resumeSessionId, TutorOptions options, IProgress<string> onText, CancellationToken token,
+        string? systemPromptFile = null)
     {
         var claude = FindClaude(options.ClaudePath);
         if (claude is null)
@@ -63,7 +65,7 @@ public sealed class ClaudeTutor
                  {
                      "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                      "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-                     "--system-prompt-file", TutorPrompt.EnsureFile(),
+                     "--system-prompt-file", systemPromptFile ?? TutorPrompt.EnsureFile(),
                  })
             start.ArgumentList.Add(arg);
         if (!string.IsNullOrWhiteSpace(options.Model))
