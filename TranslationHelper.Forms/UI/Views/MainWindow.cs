@@ -88,21 +88,6 @@ public class MainWindow : HelperWindow
         Loaded += (_, _) => viewModel.Start();
     }
 
-    public override void OnApplyTemplate()
-    {
-        base.OnApplyTemplate();
-
-        if (GetTemplateChild("PART_MinimizeButton") is Button minimizeButton)
-            minimizeButton.Click += (_, _) => WindowState = WindowState.Minimized;
-
-        if (GetTemplateChild("PART_MaximizeButton") is Button maximizeButton)
-            maximizeButton.Click += (_, _) =>
-                WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-
-        if (GetTemplateChild("PART_CloseButton") is Button closeButton)
-            closeButton.Click += (_, _) => Close();
-    }
-
     protected override void OnInitialized(EventArgs e)
     {
         base.OnInitialized(e);

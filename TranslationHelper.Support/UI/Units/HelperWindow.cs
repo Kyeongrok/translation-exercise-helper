@@ -1,4 +1,5 @@
 ﻿using System.Windows;
+using System.Windows.Controls;
 
 namespace TranslationHelper.Support.UI.Units;
 
@@ -53,6 +54,27 @@ public class HelperWindow : Window
     {
         get => GetValue(TitleBarLeftContentProperty);
         set => SetValue(TitleBarLeftContentProperty, value);
+    }
+
+    /// <summary>타이틀바의 최소화·최대화·닫기 버튼. 이 창을 쓰는 모든 창(번역, 레고, 시작 창)에 공통이다.</summary>
+    public override void OnApplyTemplate()
+    {
+        base.OnApplyTemplate();
+
+        if (GetTemplateChild("PART_MinimizeButton") is Button minimizeButton)
+            minimizeButton.Click += (_, _) => WindowState = WindowState.Minimized;
+
+        if (GetTemplateChild("PART_MaximizeButton") is Button maximizeButton)
+        {
+            // 크기를 못 바꾸는 창(시작 창)은 최대화 버튼을 숨긴다.
+            if (ResizeMode is ResizeMode.NoResize or ResizeMode.CanMinimize)
+                maximizeButton.Visibility = Visibility.Collapsed;
+            maximizeButton.Click += (_, _) =>
+                WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        }
+
+        if (GetTemplateChild("PART_CloseButton") is Button closeButton)
+            closeButton.Click += (_, _) => Close();
     }
 
     protected override void OnStateChanged(EventArgs e)
