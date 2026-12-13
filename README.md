@@ -87,6 +87,7 @@ dotnet run --project TranslationHelper/TranslationHelper.csproj
 - Claude에게는 부품마다 라이브러리에서 잰 실제 크기를 같이 보낸다.
 - 설계가 오면 쓴 개수와 가진 개수를 비교하고, 서로 겹친 부품을 찾는다. 문제가 있으면 **문제 고쳐 달라고 하기**로 같은 대화에서 고친 모델을 받는다.
 - 설계는 `.ldr`로 저장해 BrickLink Studio 등에서 열 수 있다.
+- **휴대폰용 도면 저장**은 모델이 쓰는 부품·하위 부품·기본 도형과 색 정의를 한 파일(`.mpd`)에 담는다. 부품 라이브러리가 없는 곳에서도 그 파일 하나로 그릴 수 있어서, [키즈 한글](https://github.com/Kyeongrok/kids-hangul) 앱의 「내 레고 → 🏗 도면」에서 불러와 3D로 본다.
 
 ## 설정 폴더 (`%AppData%\TranslationHelper`)
 

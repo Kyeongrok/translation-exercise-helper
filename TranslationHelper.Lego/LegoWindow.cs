@@ -46,6 +46,18 @@ public sealed class LegoWindow : HelperWindow
         pane.DownloadRequested += () => _ = DownloadAsync();
         pane.AskRequested += ask => _ = AskAsync(ask);
         pane.CancelRequested += () => _ask?.Cancel();
+        pane.ExportRequested += (fileName, content) =>
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "휴대폰용 도면 저장",
+                FileName = fileName,
+                DefaultExt = ".mpd",
+                Filter = "LDraw 도면, 부품 포함 (*.mpd)|*.mpd",
+            };
+            if (dialog.ShowDialog(this) == true)
+                System.IO.File.WriteAllText(dialog.FileName, content, new System.Text.UTF8Encoding(false));
+        };
         pane.CatalogRequested += async () =>
         {
             try

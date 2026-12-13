@@ -15,7 +15,7 @@ public sealed record LegoAsk(
 ///   호스트 → 화면: init {inventory, designs, library}, library {state, progress, error},
 ///                   claude-start {kind}, delta {text}, claude-done {kind, text, sessionId, error, cancelled}
 ///                   catalog-ready {error}
-///   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel, catalog
+///   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel, catalog, export-model {fileName, content}
 /// </summary>
 public sealed class LegoPane : WebPane
 {
@@ -38,6 +38,9 @@ public sealed class LegoPane : WebPane
     public event Action<LegoAsk>? AskRequested;
     public event Action? CancelRequested;
     public event Action? CatalogRequested;
+
+    /// <summary>휴대폰용 도면(.mpd)을 저장해 달라는 요청: 기본 파일 이름, 내용.</summary>
+    public event Action<string, string>? ExportRequested;
 
     /// <summary>부품 목록이 준비됐다(화면은 /lego-api/parts.json 을 받는다). 실패면 error.</summary>
     public void CatalogReady(string? error) => Post(new { type = "catalog-ready", error });
@@ -81,6 +84,9 @@ public sealed class LegoPane : WebPane
                 break;
             case "catalog":
                 CatalogRequested?.Invoke();
+                break;
+            case "export-model":
+                ExportRequested?.Invoke(Str(message, "fileName"), Str(message, "content"));
                 break;
             case "ask":
                 AskRequested?.Invoke(new LegoAsk(

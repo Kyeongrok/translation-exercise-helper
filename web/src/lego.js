@@ -66,10 +66,97 @@ async function loadColors() {
     if (code === 16 || code === 24) continue; // 상속색·외곽선색
     colors.set(code, { code, name: m[1], hex: m[3] });
   }
-  $("colorList").innerHTML = [...colors.values()]
-    .map((c) => `<option value="${esc(c.name.replace(/_/g, " "))} (${c.code})"></option>`)
-    .join("");
+  updateColorSwatch();
 }
+
+// ── 색 고르기 칸: 색 견본이 보이는 드롭다운. 비었을 때는 자주 쓰는 색부터.
+const COMMON_COLORS = [15, 0, 4, 1, 14, 2, 71, 72, 70, 19, 25, 27, 13, 22, 10, 9, 5, 28, 47, 36, 33, 34, 46, 320, 308, 84, 85, 26];
+const KOREAN_NAME = {};
+for (const [k, code] of Object.entries(KOREAN_COLORS)) KOREAN_NAME[code] ??= k;
+
+const isTrans = (code) => /^trans/i.test(colors.get(code)?.name || "");
+const swatchHtml = (code) => `<span class="swatch ${isTrans(code) ? "trans" : ""}" style="--c:${colorHex(code)};${isTrans(code) ? "" : `background:${colorHex(code)}`}"></span>`;
+
+let colorOptions = [];
+let colorAct = -1;
+
+function filterColors(text) {
+  const t = text.trim();
+  if (!t) {
+    const common = COMMON_COLORS.filter((c) => colors.has(c));
+    return { list: [...common, ...[...colors.keys()].filter((c) => !common.includes(c))], split: common.length };
+  }
+  const n = normName(t);
+  const hits = [...colors.values()].filter((c) => normName(c.name).includes(n) || String(c.code).startsWith(t)
+    || Object.entries(KOREAN_COLORS).some(([k, code]) => code === c.code && k.includes(n)));
+  const rank = (c) => (String(c.code) === t ? 0 : normName(c.name).startsWith(n) || (KOREAN_NAME[c.code] || "").startsWith(n) ? 1 : 2)
+    + (COMMON_COLORS.includes(c.code) ? 0 : 0.5);
+  hits.sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length);
+  return { list: hits.map((c) => c.code), split: 0 };
+}
+
+function openColorPop() {
+  if (!colors.size) return;
+  const { list, split } = filterColors($("colorIn").value);
+  colorOptions = list;
+  const chosen = resolveColor($("colorIn").value);
+  colorAct = Math.max(0, list.indexOf(chosen));
+  if (!list.length) colorAct = -1;
+  $("colorPop").innerHTML = list.length
+    ? list.map((code, i) => (split && i === split ? `<div class="cdiv"></div>` : "") + `
+      <div class="copt ${i === colorAct ? "act" : ""}" data-code="${code}">
+        ${swatchHtml(code)}<span>${esc(colorName(code))}</span>${KOREAN_NAME[code] ? `<em>${esc(KOREAN_NAME[code])}</em>` : ""}<small>${code}</small>
+      </div>`).join("")
+    : `<div class="copt muted">맞는 색이 없어요</div>`;
+  $("colorPop").hidden = false;
+  $("colorPop").querySelector(".copt.act")?.scrollIntoView({ block: "nearest" });
+}
+
+const closeColorPop = () => { $("colorPop").hidden = true; colorAct = -1; };
+
+function pickColor(code) {
+  $("colorIn").value = `${colorName(code)} (${code})`;
+  closeColorPop();
+  updateColorSwatch();
+  $("colorIn").dispatchEvent(new Event("change"));
+}
+
+function updateColorSwatch() {
+  const code = resolveColor($("colorIn").value);
+  const sw = $("colorSw");
+  sw.className = "swatch" + (code === null ? " empty" : isTrans(code) ? " trans" : "");
+  sw.style.cssText = code === null ? "" : `--c:${colorHex(code)};${isTrans(code) ? "" : `background:${colorHex(code)}`}`;
+}
+
+$("colorIn").addEventListener("focus", openColorPop);
+$("colorIn").addEventListener("click", openColorPop);
+$("colorIn").addEventListener("input", () => { updateColorSwatch(); openColorPop(); });
+$("colorIn").addEventListener("blur", () => setTimeout(closeColorPop, 100));
+$("colorIn").addEventListener("keydown", (e) => {
+  const pop = $("colorPop");
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (pop.hidden) return openColorPop();
+    if (!colorOptions.length) return;
+    colorAct = (colorAct + (e.key === "ArrowDown" ? 1 : -1) + colorOptions.length) % colorOptions.length;
+    pop.querySelectorAll(".copt").forEach((el) => el.classList.toggle("act", +el.dataset.code === colorOptions[colorAct]));
+    pop.querySelector(".copt.act")?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter" && !pop.hidden && colorAct >= 0) {
+    // 목록이 열려 있으면 Enter 는 색 고르기(추가는 한 번 더 Enter).
+    e.preventDefault();
+    pickColor(colorOptions[colorAct]);
+  } else if (e.key === "Escape" && !pop.hidden) {
+    e.preventDefault();
+    closeColorPop();
+  } else if (e.key === "Tab" && !pop.hidden && colorAct >= 0 && $("colorIn").value.trim()) {
+    pickColor(colorOptions[colorAct]);
+  }
+});
+$("colorPop").addEventListener("mousedown", (e) => {
+  e.preventDefault(); // 입력칸 초점을 지킨다
+  const opt = e.target.closest(".copt[data-code]");
+  if (opt) pickColor(+opt.dataset.code);
+});
 
 // ───────────────────────── 3D 뷰어
 
@@ -967,6 +1054,79 @@ function renderCheck() {
   return html + `</div>`;
 }
 
+// ── 휴대폰(키즈 한글)용 도면: 모델이 쓰는 부품·하위 부품·기본 도형과 색 정의를 한 파일(.mpd)에 담는다.
+// 부품 라이브러리가 없는 곳에서도 이 파일 하나로 그릴 수 있다.
+// 이름은 LDrawLoader 가 찾는 이름과 같아야 한다: 역슬래시 → /, 소문자, s/ 는 parts/s/, 48/ 은 p/48/.
+const refName = (file) => {
+  const n = file.trim().replace(/\\/g, "/").toLowerCase();
+  return n.startsWith("s/") ? "parts/" + n : n.startsWith("48/") ? "p/" + n : n;
+};
+
+function referencedFiles(text) {
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim().split(/\s+/);
+    if (t[0] === "1" && t.length >= 15) out.push(refName(t.slice(14).join(" ")));
+  }
+  return out;
+}
+
+async function fetchLibraryFile(name) {
+  for (const dir of ["", "parts/", "p/"]) {
+    const res = await fetch(`/ldraw/${dir}${name}`);
+    if (res.ok) return res.text();
+  }
+  return null;
+}
+
+async function packDesign(d) {
+  const files = new Map();
+  const queue = referencedFiles(d.ldraw);
+  while (queue.length) {
+    const name = queue.pop();
+    if (files.has(name)) continue;
+    files.set(name, null);
+    const text = await fetchLibraryFile(name);
+    if (text === null) continue;
+    files.set(name, text);
+    queue.push(...referencedFiles(text));
+  }
+  // 모델에 쓴 색만 정의를 넣는다(부품 안의 16·24 는 물려받는 색).
+  const used = new Set();
+  for (const line of d.ldraw.split(/\r?\n/)) {
+    const t = line.trim().split(/\s+/);
+    if (t[0] === "1") used.add(+t[1]);
+  }
+  const config = await (await fetch("/ldraw/LDConfig.ldr")).text();
+  const colourLines = config.split(/\r?\n/).filter((l) => {
+    const m = l.match(/^0\s+!COLOUR\s+\S+\s+CODE\s+(\d+)/);
+    return m && (used.has(+m[1]) || m[1] === "16" || m[1] === "24");
+  });
+
+  // 본 모델은 0 FILE 다음 줄부터. 하위 파일 이름은 참조와 같게(소문자, /).
+  const body = d.ldraw.split(/\r?\n/).filter((l) => !/^0\s+(FILE|NOFILE)\b/.test(l.trim()));
+  const head = [`0 FILE model.ldr`, ...body.slice(0, 1), ...colourLines, ...body.slice(1)];
+  let out = head.join("\n").trim() + "\n0 NOFILE\n";
+  for (const [name, text] of files) {
+    if (text === null) continue;
+    out += `0 FILE ${name}\n${text.replace(/\r/g, "").trim()}\n0 NOFILE\n`;
+  }
+  const missing = [...files].filter(([, t]) => t === null).map(([n]) => n);
+  return { text: out, parts: files.size - missing.length, missing };
+}
+
+async function exportForPhone(d) {
+  const btn = $("mpdBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "만드는 중…"; }
+  try {
+    const { text, missing } = await packDesign(d);
+    post({ type: "export-model", fileName: `${d.title.replace(/[\\/:*?"<>|]/g, "_")}.mpd`, content: text });
+    if (missing.length) lastError = `라이브러리에 없어 빠진 파일: ${missing.join(", ")}`;
+  } finally {
+    renderOut();
+  }
+}
+
 function downloadLdr(d) {
   const blob = new Blob([d.ldraw], { type: "text/plain" });
   const a = document.createElement("a");
@@ -1011,6 +1171,7 @@ function renderOut() {
       <textarea id="fixReq" placeholder="더 바꾸고 싶은 점 (예: 지붕을 더 높게, 바퀴 추가)"></textarea>
       <div class="row">
         <button class="primary" id="fixBtn" ${busy || !current.sessionId ? "disabled" : ""}>${check?.problems.length ? "문제 고쳐 달라고 하기" : "이대로 고쳐 달라고 하기"}</button>
+        <button id="mpdBtn" title="부품까지 한 파일에 담아 휴대폰(키즈 한글)에서도 3D로 볼 수 있게">휴대폰용 도면 저장</button>
         <button id="ldrBtn">.ldr 저장</button>
         <button id="delBtn" class="link">지우기</button>
       </div>
@@ -1059,6 +1220,7 @@ $("out").addEventListener("click", (e) => {
     return;
   }
   if (e.target.id === "ldrBtn" && current) return downloadLdr(current);
+  if (e.target.id === "mpdBtn" && current) return exportForPhone(current);
   if (e.target.id === "delBtn" && current) {
     designs = designs.filter((d) => d !== current);
     current = null;
