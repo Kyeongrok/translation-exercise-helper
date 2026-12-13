@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
 using TranslationHelper.Main;
 using TranslationHelper.Main.Hosting;
 using TranslationHelper.Main.Panes;
@@ -15,7 +16,8 @@ public sealed record LegoAsk(
 ///   호스트 → 화면: init {inventory, designs, library}, library {state, progress, error},
 ///                   claude-start {kind}, delta {text}, claude-done {kind, text, sessionId, error, cancelled}
 ///                   catalog-ready {error}
-///   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel, catalog, export-model {fileName, content}
+///   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel, catalog, export-model {fileName, content}, save-pdf {fileName}
+///   호스트 → 화면(추가): pdf-done {path, error}
 /// </summary>
 public sealed class LegoPane : WebPane
 {
@@ -38,6 +40,26 @@ public sealed class LegoPane : WebPane
     public event Action<LegoAsk>? AskRequested;
     public event Action? CancelRequested;
     public event Action? CatalogRequested;
+
+    /// <summary>조립 설명서를 PDF로 저장해 달라는 요청: 기본 파일 이름.</summary>
+    public event Action<string>? SavePdfRequested;
+
+    /// <summary>지금 화면(조립 설명서가 열려 있으면 인쇄용 모양으로 그 책자만)을 A4 가로 PDF로 저장한다.</summary>
+    public async Task<bool> PrintToPdfAsync(string path)
+    {
+        if (Core is not { } core)
+            return false;
+        var settings = core.Environment.CreatePrintSettings();
+        settings.Orientation = CoreWebView2PrintOrientation.Landscape;
+        settings.ShouldPrintBackgrounds = true;
+        settings.ShouldPrintHeaderAndFooter = false;
+        settings.MarginTop = settings.MarginBottom = settings.MarginLeft = settings.MarginRight = 0;
+        settings.PageWidth = 11.69;  // A4 가로(인치)
+        settings.PageHeight = 8.27;
+        return await core.PrintToPdfAsync(path, settings);
+    }
+
+    public void PdfDone(string? path, string? error) => Post(new { type = "pdf-done", path, error });
 
     /// <summary>휴대폰용 도면(.mpd)을 저장해 달라는 요청: 기본 파일 이름, 내용.</summary>
     public event Action<string, string>? ExportRequested;
@@ -84,6 +106,9 @@ public sealed class LegoPane : WebPane
                 break;
             case "catalog":
                 CatalogRequested?.Invoke();
+                break;
+            case "save-pdf":
+                SavePdfRequested?.Invoke(Str(message, "fileName"));
                 break;
             case "export-model":
                 ExportRequested?.Invoke(Str(message, "fileName"), Str(message, "content"));

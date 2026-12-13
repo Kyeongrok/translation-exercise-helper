@@ -145,6 +145,9 @@ $("colorIn").addEventListener("keydown", (e) => {
     // 목록이 열려 있으면 Enter 는 색 고르기(추가는 한 번 더 Enter).
     e.preventDefault();
     pickColor(colorOptions[colorAct]);
+  } else if (e.key === "Enter" && !e.isComposing) {
+    e.preventDefault();
+    $("addForm").requestSubmit();
   } else if (e.key === "Escape" && !pop.hidden) {
     e.preventDefault();
     closeColorPop();
@@ -546,6 +549,13 @@ $("addForm").addEventListener("submit", (e) => {
   else { $("partIn").value = ""; $("partIn").focus(); }
 });
 
+// 추가 단추가 없으므로 번호·개수 칸의 Enter 로 넣는다(색 칸은 목록이 닫혀 있을 때).
+for (const id of ["partIn", "qtyIn"]) {
+  $(id).addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("addForm").requestSubmit(); }
+  });
+}
+
 // 여러 줄: "3001 Red 4", "3001, 빨강, 4", "3001 Light Bluish Grey 4" 모두 받는다.
 $("bulkBtn").addEventListener("click", () => {
   const lines = $("bulkIn").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -667,7 +677,7 @@ function selectCatalogPart(id) {
   const p = catalog.find((x) => x.id === id);
   $("partIn").value = id;
   $("partDesc").classList.remove("bad");
-  $("partDesc").textContent = p ? `${p.name} · 색과 개수를 고르고 추가` : "";
+  $("partDesc").textContent = p ? `${p.name} · 색·개수를 고르고 Enter (또는 두 번 누르기·＋)` : "";
   $("catList").querySelectorAll(".cat").forEach((el) => el.classList.toggle("sel", el.dataset.id === id));
   selectedPart = -1;
   renderInventory();
@@ -775,6 +785,52 @@ $("invList").addEventListener("mousedown", (e) => { if (!e.target.closest("butto
 $("colorIn").addEventListener("change", () => {
   if (catSelected && $("partIn").value.trim() === catSelected && resolveColor($("colorIn").value) !== null) previewPartId(catSelected, previewColor());
 });
+
+// ── 부품 목록 / 내 부품 사이 경계를 끌어 크기를 나눈다. 부품 목록 높이를 왼쪽 칸 높이의 비율로 기억한다.
+(() => {
+  const split = $("split"), cat = $("catList"), column = $("inv");
+  const KEY = "lego.catRatio";
+  const MIN = 80;
+  const apply = (ratio) => {
+    // 부품 목록·내 부품 말고 나머지(제목, 검색, 추가 칸 등)가 차지하는 높이
+    const fixed = column.clientHeight - cat.offsetHeight - $("invList").offsetHeight;
+    const room = column.clientHeight - fixed;
+    const h = Math.round(Math.min(room - MIN, Math.max(MIN, room * ratio)));
+    cat.style.flex = `0 0 ${h}px`;
+  };
+  const saved = parseFloat(localStorage.getItem(KEY));
+  if (saved > 0 && saved < 1) requestAnimationFrame(() => apply(saved));
+  let ratio = saved > 0 && saved < 1 ? saved : null;
+  new ResizeObserver(() => { if (ratio) apply(ratio); }).observe(column);
+
+  split.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    split.setPointerCapture(e.pointerId);
+    split.classList.add("drag");
+    document.body.classList.add("resizing");
+    const startY = e.clientY, startH = cat.offsetHeight;
+    const room = cat.offsetHeight + $("invList").offsetHeight;
+    const move = (ev) => {
+      const h = Math.min(room - MIN, Math.max(MIN, startH + ev.clientY - startY));
+      cat.style.flex = `0 0 ${h}px`;
+      ratio = h / room;
+    };
+    const up = () => {
+      split.removeEventListener("pointermove", move);
+      split.classList.remove("drag");
+      document.body.classList.remove("resizing");
+      if (ratio) localStorage.setItem(KEY, ratio.toFixed(4));
+    };
+    split.addEventListener("pointermove", move);
+    split.addEventListener("pointerup", up, { once: true });
+    split.addEventListener("pointercancel", up, { once: true });
+  });
+  split.addEventListener("dblclick", () => {
+    ratio = null;
+    cat.style.flex = "";
+    localStorage.removeItem(KEY);
+  });
+})();
 
 // ───────────────────────── 라이브러리
 
@@ -942,6 +998,23 @@ function modelLines(ldraw) {
   return lines;
 }
 
+// 설계를 3D 그룹으로 읽는다. 라이브러리에 없는 부품 줄은 빼고 그린다(검사에는 남긴다).
+// group 의 부품 그룹(children 중 isGroup)은 kept 와 같은 순서다.
+async function loadDesign(d) {
+  await ensureMaterials();
+  const lines = modelLines(d.ldraw);
+  const unique = [...new Set(lines.map((l) => l.part))];
+  const infos = new Map(await Promise.all(unique.map(async (p) => [p, await getPartInfo(p)])));
+  const missing = unique.filter((p) => infos.get(p).missing);
+  const kept = lines.filter((l) => !infos.get(l.part).missing);
+  const text = d.ldraw.split(/\r?\n/).filter((line, idx) => {
+    const t = line.trim().split(/\s+/);
+    return t[0] !== "1" || kept.some((l) => l.no === idx + 1);
+  }).join("\n");
+  const group = await parseLdraw(text);
+  return { lines, missing, kept, group };
+}
+
 async function showDesign(d) {
   previewToken++;
   current = d;
@@ -955,20 +1028,7 @@ async function showDesign(d) {
   }
   viewMessage("그리는 중…");
   try {
-    await ensureMaterials();
-    const lines = modelLines(d.ldraw);
-    const unique = [...new Set(lines.map((l) => l.part))];
-    const infos = new Map(await Promise.all(unique.map(async (p) => [p, await getPartInfo(p)])));
-    const missing = unique.filter((p) => infos.get(p).missing);
-
-    // 라이브러리에 없는 부품 줄은 빼고 그린다(검사에는 남긴다).
-    const kept = lines.filter((l) => !infos.get(l.part).missing);
-    const text = d.ldraw.split(/\r?\n/).filter((line, idx) => {
-      const t = line.trim().split(/\s+/);
-      return t[0] !== "1" || kept.some((l) => l.no === idx + 1);
-    }).join("\n");
-
-    const group = await parseLdraw(text);
+    const { lines, missing, kept, group } = await loadDesign(d);
     if (current !== d) return;
     const overlaps = findOverlaps(group, kept);
     check = buildCheck(lines, missing, overlaps);
@@ -1136,6 +1196,212 @@ function downloadLdr(d) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// ───────────────────────── 조립 설명서
+
+// 설계를 단계별 그림으로 펼친 책자. 표지(완성 모습·필요한 부품) + 단계마다 한 쪽(그 단계에 넣을 부품, 그때까지의 모습).
+// 모든 쪽을 같은 각도로 그려서 앞 단계와 비교하기 쉽게 하고, 앞 단계 부품은 흐리게 해 새로 넣는 부품이 눈에 띄게 한다.
+const BK_W = 1400, BK_H = 990; // A4 가로 비율
+let bkRenderer = null;
+let booklet = null; // {design, pages:[...]}
+let bkFade = true;
+let bkToken = 0;
+
+function getBookletRenderer() {
+  if (bkRenderer) return bkRenderer;
+  const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  r.setPixelRatio(1);
+  r.setSize(BK_W, BK_H, false);
+  r.toneMapping = THREE.ACESFilmicToneMapping;
+  const sc = new THREE.Scene();
+  sc.background = new THREE.Color(0xffffff);
+  sc.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+  bkRenderer = { r, scene: sc, camera: new THREE.PerspectiveCamera(30, BK_W / BK_H, 1, 20000) };
+  return bkRenderer;
+}
+
+async function thumbUrl(id, color) {
+  const key = thumbKey(id, color);
+  if (!thumbUrls.has(key)) {
+    const stored = localStorage.getItem("thumb1:" + key);
+    if (stored !== null) thumbUrls.set(key, stored);
+    else {
+      let url = "";
+      try { url = await renderThumb(id, color); } catch { /* 빈 그림 */ }
+      thumbUrls.set(key, url);
+      try { localStorage.setItem("thumb1:" + key, url); } catch { /* 공간이 차면 이번 실행에만 */ }
+    }
+  }
+  return thumbUrls.get(key);
+}
+
+// 단계 표시(0 STEP)가 없으면 아래층부터 높이로 나눠 단계를 만든다.
+function stepsOf(parts) {
+  let steps = parts.map((p) => p.userData.buildingStep ?? 0);
+  if (new Set(steps).size > 1) {
+    // 앞쪽 단계 번호가 비어 있을 수 있어 0,1,2… 로 다시 매긴다.
+    const order = [...new Set(steps)].sort((a, b) => a - b);
+    return steps.map((s) => order.indexOf(s));
+  }
+  // LDraw 는 -Y 가 위: 바닥(max.y)이 큰 것이 아래층.
+  const bottoms = parts.map((p) => Math.round(new THREE.Box3().setFromObject(p).max.y / 4) * 4);
+  const levels = [...new Set(bottoms)].sort((a, b) => b - a);
+  return bottoms.map((b) => levels.indexOf(b));
+}
+
+const fadedCache = new Map();
+function fadedMaterial(m) {
+  if (Array.isArray(m)) return m.map(fadedMaterial);
+  if (!fadedCache.has(m)) {
+    const f = m.clone();
+    if (f.color) f.color = f.color.clone().lerp(new THREE.Color(0xffffff), f.isLineBasicMaterial ? 0.55 : 0.62);
+    if (f.emissive) f.emissive = f.emissive.clone().multiplyScalar(0.3);
+    fadedCache.set(m, f);
+  }
+  return fadedCache.get(m);
+}
+
+function setFaded(part, faded) {
+  part.traverse((o) => {
+    if (!o.isMesh && !o.isLineSegments) return;
+    o.userData.__mat ??= o.material;
+    // 면과 외곽선은 옅게. 곡면의 윤곽선(조건부 선, 색 속성이 없음)은 빼서 흐린 부품이 덜 어지럽게.
+    const conditional = o.isLineSegments && !o.userData.__mat.color;
+    o.material = faded && !conditional ? fadedMaterial(o.userData.__mat) : o.userData.__mat;
+    if (conditional) o.visible = !faded;
+  });
+}
+
+async function buildBooklet(d) {
+  const token = ++bkToken;
+  booklet = { design: d, pages: [], progress: "부품을 읽는 중…" };
+  renderBooklet();
+  const { kept, missing, group } = await loadDesign(d);
+  if (token !== bkToken) return;
+  const parts = group.children.filter((c) => c.isGroup);
+  if (parts.length !== kept.length || !parts.length) {
+    booklet.progress = "";
+    booklet.error = parts.length ? "부품과 줄을 맞추지 못해 설명서를 만들 수 없어요." : "그릴 부품이 없어요.";
+    return renderBooklet();
+  }
+  const steps = stepsOf(parts);
+  const stepCount = Math.max(...steps) + 1;
+
+  const { r, scene: sc, camera: cam } = getBookletRenderer();
+  group.rotation.x = Math.PI;
+  sc.add(group);
+  group.updateMatrixWorld(true);
+  // 완성 모습에 맞춘 카메라를 모든 쪽에 쓴다.
+  const box = new THREE.Box3().setFromObject(group);
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 30);
+  const half = THREE.MathUtils.degToRad(cam.fov / 2);
+  const dist = radius / Math.sin(Math.min(half, Math.atan(Math.tan(half) * cam.aspect))) * 1.05;
+  cam.position.copy(center).addScaledVector(new THREE.Vector3(-0.8, 0.75, 1).normalize(), dist);
+  cam.near = dist / 100;
+  cam.far = dist * 10;
+  cam.updateProjectionMatrix();
+  cam.lookAt(center);
+
+  const snap = (upto, fadeBefore) => {
+    parts.forEach((p, i) => {
+      p.visible = steps[i] <= upto;
+      setFaded(p, fadeBefore && steps[i] < upto);
+    });
+    r.render(sc, cam);
+    return r.domElement.toDataURL("image/jpeg", 0.9);
+  };
+  const tally = async (which) => {
+    const counts = new Map();
+    kept.forEach((l, i) => {
+      if (!which(i)) return;
+      const k = `${l.part}|${l.color}`;
+      counts.set(k, (counts.get(k) || 0) + 1);
+    });
+    const out = [];
+    for (const [k, n] of counts) {
+      const [part, color] = k.split("|");
+      out.push({ part, color: +color, n, img: await thumbUrl(part, +color) });
+    }
+    return out.sort((a, b) => b.n - a.n || a.part.localeCompare(b.part));
+  };
+
+  try {
+    booklet.progress = "표지를 그리는 중…";
+    renderBooklet();
+    booklet.pages.push({ kind: "cover", img: snap(stepCount - 1, false), parts: await tally(() => true), missing, total: kept.length });
+    for (let s = 0; s < stepCount; s++) {
+      if (token !== bkToken) return;
+      booklet.progress = `${s + 1} / ${stepCount} 단계를 그리는 중…`;
+      renderBooklet();
+      await new Promise((res) => requestAnimationFrame(res)); // 화면이 멈추지 않게
+      booklet.pages.push({ kind: "step", step: s + 1, steps: stepCount, img: snap(s, bkFade), parts: await tally((i) => steps[i] === s) });
+    }
+  } finally {
+    sc.remove(group);
+    group.traverse((o) => o.geometry?.dispose());
+  }
+  booklet.progress = "";
+  renderBooklet();
+}
+
+function partsCallout(parts, big) {
+  return `<div class="bk-parts ${big ? "big" : ""}">${parts.map((p) => `
+    <div class="bk-part" title="${esc(p.part)} ${esc(colorName(p.color))}">
+      ${p.img ? `<img src="${p.img}" alt="" />` : `<div class="bk-noimg">${esc(p.part)}</div>`}
+      <b>${p.n}x</b>${big ? `<small>${esc(p.part)}<br/>${esc(colorName(p.color))}</small>` : ""}
+    </div>`).join("")}</div>`;
+}
+
+function renderBooklet() {
+  const el = $("booklet");
+  el.hidden = !booklet;
+  document.body.classList.toggle("printing-booklet", !!booklet);
+  if (!booklet) return;
+  const d = booklet.design;
+  $("bkTitle").textContent = `조립 설명서 · ${d.title}`;
+  $("bkFade").checked = bkFade;
+  const ready = !booklet.progress && !booklet.error && booklet.pages.length;
+  $("bkPdf").disabled = $("bkPrint").disabled = !ready;
+  $("bkStatus").textContent = booklet.error || booklet.progress || `${booklet.pages.length - 1}단계`;
+  $("bkPages").innerHTML = booklet.pages.map((p) => p.kind === "cover" ? `
+    <section class="bk-page bk-cover">
+      <div class="bk-cover-head"><h1>${esc(d.title)}</h1>${d.explanation ? `<p>${esc(d.explanation)}</p>` : ""}</div>
+      <img class="bk-shot" src="${p.img}" alt="" />
+      <div class="bk-need"><h2>필요한 부품 · 모두 ${p.total}개</h2>${partsCallout(p.parts, true)}
+        ${p.missing.length ? `<p class="bk-warn">라이브러리에 없어 빠진 부품: ${esc(p.missing.join(", "))}</p>` : ""}</div>
+    </section>` : `
+    <section class="bk-page">
+      <div class="bk-step">${p.step}</div>
+      ${partsCallout(p.parts, false)}
+      <img class="bk-shot" src="${p.img}" alt="" />
+      <div class="bk-foot">${esc(d.title)} · ${p.step} / ${p.steps}</div>
+    </section>`).join("");
+}
+
+function openBooklet(d) {
+  buildBooklet(d).catch((err) => {
+    if (!booklet) return;
+    booklet.progress = "";
+    booklet.error = `설명서를 만들지 못했어요: ${err.message || err}`;
+    renderBooklet();
+  });
+}
+
+$("bkClose").addEventListener("click", () => { bkToken++; booklet = null; renderBooklet(); });
+$("bkFade").addEventListener("change", () => {
+  bkFade = $("bkFade").checked;
+  if (booklet) openBooklet(booklet.design);
+});
+$("bkPrint").addEventListener("click", () => window.print());
+$("bkPdf").addEventListener("click", () => {
+  if (!booklet) return;
+  post({ type: "save-pdf", fileName: `${booklet.design.title.replace(/[\\/:*?"<>|]/g, "_")} 조립 설명서.pdf` });
+  $("bkStatus").textContent = "PDF로 저장하는 중…";
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && booklet) $("bkClose").click();
+});
+
 // ───────────────────────── 오른쪽 칸 그리기
 
 const KIND_LABEL = { ideas: "아이디어를 고르는 중", design: "설계하는 중", fix: "고치는 중" };
@@ -1171,6 +1437,7 @@ function renderOut() {
       <textarea id="fixReq" placeholder="더 바꾸고 싶은 점 (예: 지붕을 더 높게, 바퀴 추가)"></textarea>
       <div class="row">
         <button class="primary" id="fixBtn" ${busy || !current.sessionId ? "disabled" : ""}>${check?.problems.length ? "문제 고쳐 달라고 하기" : "이대로 고쳐 달라고 하기"}</button>
+        <button id="bookBtn" class="primary" title="단계마다 넣을 부품과 모습을 그린 조립 설명서(PDF로 저장·인쇄)">📘 조립 설명서</button>
         <button id="mpdBtn" title="부품까지 한 파일에 담아 휴대폰(키즈 한글)에서도 3D로 볼 수 있게">휴대폰용 도면 저장</button>
         <button id="ldrBtn">.ldr 저장</button>
         <button id="delBtn" class="link">지우기</button>
@@ -1221,6 +1488,10 @@ $("out").addEventListener("click", (e) => {
   }
   if (e.target.id === "ldrBtn" && current) return downloadLdr(current);
   if (e.target.id === "mpdBtn" && current) return exportForPhone(current);
+  if (e.target.id === "bookBtn" && current) {
+    if (library !== "ready") { lastError = "설명서를 만들려면 부품 라이브러리가 필요해요."; return renderOut(); }
+    return openBooklet(current);
+  }
   if (e.target.id === "delBtn" && current) {
     designs = designs.filter((d) => d !== current);
     current = null;
@@ -1265,6 +1536,9 @@ webview?.addEventListener("message", (e) => {
       break;
     }
     case "claude-start":
+      break;
+    case "pdf-done":
+      if (booklet) $("bkStatus").textContent = msg.error ? `PDF 저장 실패: ${msg.error}` : msg.path ? `PDF로 저장했어요: ${msg.path}` : `${booklet.pages.length - 1}단계`;
       break;
     case "catalog-ready":
       if (msg.error) {

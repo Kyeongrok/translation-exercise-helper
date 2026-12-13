@@ -58,6 +58,30 @@ public sealed class LegoWindow : HelperWindow
             if (dialog.ShowDialog(this) == true)
                 System.IO.File.WriteAllText(dialog.FileName, content, new System.Text.UTF8Encoding(false));
         };
+        pane.SavePdfRequested += async fileName =>
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "조립 설명서 저장",
+                FileName = fileName,
+                DefaultExt = ".pdf",
+                Filter = "PDF (*.pdf)|*.pdf",
+            };
+            if (dialog.ShowDialog(this) != true)
+            {
+                pane.PdfDone(null, null);
+                return;
+            }
+            try
+            {
+                var ok = await pane.PrintToPdfAsync(dialog.FileName);
+                pane.PdfDone(ok ? dialog.FileName : null, ok ? null : "PDF를 만들지 못했습니다.");
+            }
+            catch (Exception ex)
+            {
+                pane.PdfDone(null, ex.Message);
+            }
+        };
         pane.CatalogRequested += async () =>
         {
             try

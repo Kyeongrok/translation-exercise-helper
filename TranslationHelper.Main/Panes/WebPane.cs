@@ -59,6 +59,9 @@ public abstract class WebPane
 
     protected void Navigate(string url) => _core?.Navigate(url);
 
+    /// <summary>초기화된 WebView2 코어. InitializeAsync 전에는 null.</summary>
+    protected CoreWebView2? Core => _core;
+
     protected void Post(object message)
     {
         var json = JsonSerializer.Serialize(message, Json);
