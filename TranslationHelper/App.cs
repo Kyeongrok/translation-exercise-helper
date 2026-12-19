@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TranslationHelper.Forms;
@@ -26,9 +27,13 @@ public class App : Application
 
         AppServices.Current = _host.Services;
 
-        // 시작할 때 번역 연습과 레고 추천 중 고른다. --mode translation|lego 로 건너뛸 수 있다.
+        // 시작할 때 번역 연습과 레고 추천 중 고른다. --mode translation|lego 나 설정의 「시작 화면」으로 건너뛴다.
+        // 시작 화면을 정해 두었어도 Shift 를 누른 채 켜면 고르는 창이 나온다.
         var settings = _host.Services.GetRequiredService<AppSettings>();
         var mode = ModeFromArgs(e.Args);
+        if (mode is null && settings.StartMode is ModeWindow.Translation or ModeWindow.Lego
+            && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+            mode = settings.StartMode;
         if (mode is null)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;

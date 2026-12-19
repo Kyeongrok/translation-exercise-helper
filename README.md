@@ -74,7 +74,7 @@ dotnet run --project TranslationHelper/TranslationHelper.csproj
 
 ## 레고 추천
 
-실행하면 처음에 **번역 연습**과 **레고 추천** 중 고른다(1/2 키). `TranslationHelper.exe --mode lego`(또는 `translation`)로 건너뛸 수 있다.
+실행하면 처음에 **번역 연습**과 **레고 추천** 중 고른다(1/2 키). ☰ → **설정…**의 **시작 화면**에서 늘 띄울 쪽을 정해 두면 고르지 않고 바로 열린다(그래도 **Shift**를 누른 채 켜면 고르는 창이 나온다). `TranslationHelper.exe --mode lego`(또는 `translation`)로도 건너뛸 수 있다.
 
 | 칸 | 하는 일 |
 |---|---|

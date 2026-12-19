@@ -5,15 +5,23 @@ using TranslationHelper.Forms.ViewModels;
 
 namespace TranslationHelper.Forms.UI.Views;
 
-/// <summary>☰ 메뉴의 설정 창. 지금은 오디오 단축키(키와 이동 초)를 고친다.</summary>
+/// <summary>☰ 메뉴의 설정 창. 시작 화면과 오디오 단축키(키와 이동 초)를 고친다.</summary>
 public partial class SettingsWindow : Window
 {
     private readonly AudioPlayerViewModel _audio;
+    private readonly AppSettings _settings;
 
     public SettingsWindow(AudioPlayerViewModel audio, AppSettings settings)
     {
         InitializeComponent();
         _audio = audio;
+        _settings = settings;
+        (settings.StartMode switch
+        {
+            "translation" => StartTranslation,
+            "lego" => StartLego,
+            _ => StartAsk,
+        }).IsChecked = true;
         var a = settings.Audio;
         Fill(a.KeyBack, a.KeyForward, a.KeyFineBack, a.KeyFineForward, a.SkipSeconds, a.FineSkipSeconds);
         ArrowKeysEverywhere.IsChecked = a.ArrowKeysEverywhere;
@@ -79,6 +87,8 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        // 시작 화면은 아래 ApplyShortcuts 가 설정을 저장할 때 같이 저장된다.
+        _settings.StartMode = StartTranslation.IsChecked == true ? "translation" : StartLego.IsChecked == true ? "lego" : "ask";
         _audio.ApplyShortcuts(skip, fineSkip, keys[0], keys[1], keys[2], keys[3],
             ArrowKeysEverywhere.IsChecked == true);
         DialogResult = true;

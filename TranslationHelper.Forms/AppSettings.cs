@@ -18,6 +18,9 @@ public sealed class AppSettings
     /// <summary>시작 창에서 마지막으로 고른 화면(translation, lego). 다음엔 그쪽에 초점을 둔다.</summary>
     public string LastMode { get; set; } = "translation";
 
+    /// <summary>시작할 때 띄울 화면: ask(매번 고르기), translation(번역 연습), lego(레고 추천). Shift 를 누른 채 켜면 고르는 창이 나온다.</summary>
+    public string StartMode { get; set; } = "ask";
+
     public string LastPdfPath { get; set; } = "";
     public string LastMarkdownPath { get; set; } = "";
 

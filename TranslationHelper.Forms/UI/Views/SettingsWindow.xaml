@@ -82,6 +82,37 @@
             FontSize="15"
             FontWeight="SemiBold"
             Foreground="#FFFFFF"
+            Text="시작 화면" />
+        <TextBlock
+            Margin="0,6,0,10"
+            FontSize="12"
+            Foreground="#9A9A9A"
+            Text="앱을 켤 때 무엇을 띄울지 고릅니다. 정해 두어도 Shift 를 누른 채 켜면 고르는 창이 나옵니다."
+            TextWrapping="Wrap" />
+        <StackPanel Margin="0,0,0,20" Orientation="Horizontal">
+            <RadioButton
+                x:Name="StartAsk"
+                Margin="0,0,18,0"
+                Content="매번 고르기"
+                Foreground="#DDDDDD"
+                GroupName="Start" />
+            <RadioButton
+                x:Name="StartTranslation"
+                Margin="0,0,18,0"
+                Content="번역 연습"
+                Foreground="#DDDDDD"
+                GroupName="Start" />
+            <RadioButton
+                x:Name="StartLego"
+                Content="레고 추천"
+                Foreground="#DDDDDD"
+                GroupName="Start" />
+        </StackPanel>
+
+        <TextBlock
+            FontSize="15"
+            FontWeight="SemiBold"
+            Foreground="#FFFFFF"
             Text="오디오 단축키" />
         <TextBlock
             Margin="0,6,0,14"
