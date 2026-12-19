@@ -89,6 +89,7 @@ dotnet run --project TranslationHelper/TranslationHelper.csproj
 - **📘 조립 설명서**: 표지(완성 모습·필요한 부품 그림과 개수)와 단계마다 한 쪽(그 단계에 넣을 부품, 그때까지의 모습)을 같은 각도로 그린다. 앞 단계 부품은 흐리게 그려 새 부품이 눈에 띈다(끌 수 있다). 단계 표시(`0 STEP`)가 없으면 아래층부터 높이로 나눈다. **PDF로 저장**(A4 가로)·**인쇄**.
 - 설계는 `.ldr`로 저장해 BrickLink Studio 등에서 열 수 있다.
 - **휴대폰용 도면 저장**은 모델이 쓰는 부품·하위 부품·기본 도형과 색 정의를 한 파일(`.mpd`)에 담는다. 부품 라이브러리가 없는 곳에서도 그 파일 하나로 그릴 수 있어서, [키즈 한글](https://github.com/Kyeongrok/kids-hangul) 앱의 「내 레고 → 🏗 도면」에서 불러와 3D로 본다.
+- **📱 휴대폰 연결**(「내 부품」 제목 옆)을 켜 두면 같은 Wi-Fi의 [키즈 한글](https://github.com/Kyeongrok/kids-hangul)과 주고받는다. 휴대폰 「내 레고 → 🏗 도면 → 💻 컴퓨터에서 받기」는 여기 **설계**를 골라 부품까지 담은 도면으로 받아 가고, 목록 화면의 「💻 컴퓨터로 보내기」는 그 **부품 목록**을 보내온다(여기서 「내 부품에 더하기」/「바꾸기」를 고른다. 한글 색 이름은 LDraw 색으로, 색 모르는 부품은 회색). 휴대폰은 UDP 47811 방송으로 컴퓨터를 찾고, 못 찾으면 화면에 나온 주소를 적는다. HTTP 47810: `GET /lego/designs`, `GET /lego/designs/{id}`, `POST /lego/inventory`. 처음 켤 때 Windows 방화벽이 물으면 **개인 네트워크** 허용.
 
 ## 설정 폴더 (`%AppData%\TranslationHelper`)
 

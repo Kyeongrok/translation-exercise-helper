@@ -17,6 +17,8 @@ public sealed class LegoWindow : HelperWindow
     private readonly ClaudeTutor _claude;
     private CancellationTokenSource? _ask;
     private CancellationTokenSource? _download;
+    private readonly LegoPhoneServer _phone;
+    private readonly Dictionary<string, TaskCompletionSource<string?>> _packing = [];
 
     public LegoWindow(LegoPane pane, LegoStore store, LDrawLibrary library, ClaudeTutor claude)
     {
@@ -24,6 +26,15 @@ public sealed class LegoWindow : HelperWindow
         _store = store;
         _library = library;
         _claude = claude;
+        _phone = new LegoPhoneServer(store, PackAsync);
+        _phone.DesignServed += title => Dispatcher.BeginInvoke(() =>
+            pane.Phone(_phone.IsRunning, LegoPhoneServer.LocalAddresses(), sent: title));
+        _phone.InventoryReceived += (from, items) => Dispatcher.BeginInvoke(() => pane.PhoneInventory(from, items));
+        pane.Packed += (requestId, content) =>
+        {
+            if (_packing.Remove(requestId, out var waiting))
+                waiting.TrySetResult(content);
+        };
 
         var version = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version;
         Title = version is null ? "레고 추천" : $"레고 추천 v{version.ToString(3)}";
@@ -42,6 +53,26 @@ public sealed class LegoWindow : HelperWindow
         {
             store.Designs = designs;
             store.Save();
+        };
+        pane.PhoneRequested += on =>
+        {
+            if (!on)
+            {
+                _phone.Stop();
+                pane.Phone(false, []);
+                return;
+            }
+            try
+            {
+                _phone.Start();
+                pane.Phone(true, LegoPhoneServer.LocalAddresses());
+            }
+            catch (Exception ex)
+            {
+                pane.Phone(false, [], ex is System.Net.Sockets.SocketException
+                    ? $"포트 {LegoPhoneServer.HttpPort}/{LegoPhoneServer.DiscoveryPort}를 열지 못했습니다(다른 프로그램이 쓰는 중?): {ex.Message}"
+                    : ex.Message);
+            }
         };
         pane.DownloadRequested += () => _ = DownloadAsync();
         pane.AskRequested += ask => _ = AskAsync(ask);
@@ -96,6 +127,25 @@ public sealed class LegoWindow : HelperWindow
         };
 
         Loaded += async (_, _) => await pane.InitializeAsync();
+    }
+
+    /// <summary>휴대폰이 설계를 달라고 할 때: 화면에 도면을 만들어 달라고 하고 답을 기다린다(서버 스레드에서 불린다).</summary>
+    private async Task<string?> PackAsync(string id)
+    {
+        var requestId = Guid.NewGuid().ToString("N");
+        var waiting = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Dispatcher.InvokeAsync(() =>
+        {
+            _packing[requestId] = waiting;
+            _pane.Pack(requestId, id);
+        });
+        var done = await Task.WhenAny(waiting.Task, Task.Delay(TimeSpan.FromSeconds(45)));
+        if (done != waiting.Task)
+        {
+            await Dispatcher.InvokeAsync(() => _packing.Remove(requestId));
+            return null;
+        }
+        return await waiting.Task;
     }
 
     private async Task DownloadAsync()
@@ -165,6 +215,7 @@ public sealed class LegoWindow : HelperWindow
     {
         _ask?.Cancel();
         _download?.Cancel();
+        _phone.Dispose();
         _store.WindowMaximized = WindowState == WindowState.Maximized;
         var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
         if (!bounds.IsEmpty)

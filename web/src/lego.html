@@ -66,12 +66,21 @@
     #bulkMsg { font-size: 12px; color: var(--dim); white-space: pre-wrap; }
     #invList { border-top: 1px solid var(--line); flex: 1; }
     #invHead { border-top: 1px solid var(--line); }
+    #invHead button.on { color: #7fd17f; }
+    #phoneMsg { margin: 0 14px 8px; padding: 8px 10px; border-radius: 6px; background: #1f2a1f; font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+    #phoneMsg.err { background: #3a1f1f; }
+    #phoneMsg button { margin-top: 6px; }
+    #phoneMsg b { font-size: 14px; user-select: all; }
     #split { flex: none; height: 7px; margin: -3px 0; position: relative; z-index: 5; cursor: row-resize; }
     #split::after { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: transparent; transition: background .15s; }
     #split:hover::after, #split.drag::after { background: var(--accent); height: 2px; top: 2px; }
     body.resizing, body.resizing * { cursor: row-resize !important; user-select: none; }
 
     /* 부품 목록(카탈로그) */
+    #catHead { cursor: pointer; user-select: none; }
+    #catHead:hover { color: #fff; }
+    #catFold { display: inline-block; width: 1em; color: var(--dim); }
+    #inv.cat-closed #catBar, #inv.cat-closed #catList, #inv.cat-closed #split { display: none; }
     #catBar { padding: 0 12px 6px; display: grid; grid-template-columns: 1fr auto; gap: 6px; }
     #catBar input[type=search] { grid-column: 1 / -1; min-width: 0; }
     #catBar select { background: #2a2a2a; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; color: inherit; font: inherit; min-width: 0; }
@@ -187,7 +196,7 @@
 </head>
 <body>
   <section id="inv">
-    <h2>부품 목록 <small id="catCount"></small></h2>
+    <h2 id="catHead" title="눌러서 펴기/접기"><span><span id="catFold">▸</span> 부품 목록</span> <small id="catCount"></small></h2>
     <div id="banner" hidden></div>
     <div id="catBar">
       <input id="catSearch" type="search" placeholder="번호·이름 검색 (예: 3001, brick 2x4)  ↓ 목록으로" autocomplete="off" />
@@ -212,7 +221,8 @@
       <div id="bulkMsg"></div>
     </details>
     <div id="split" title="끌어서 위아래 크기 조절 (두 번 누르면 처음대로)"></div>
-    <h2 id="invHead">내 부품 <small id="invTotal"></small></h2>
+    <h2 id="invHead"><span>내 부품 <small id="invTotal"></small></span><button id="phoneBtn" class="link" type="button" title="같은 Wi-Fi의 휴대폰(키즈 한글)이 설계를 받아 가고, 부품 목록을 보낼 수 있게 한다">📱 휴대폰 연결</button></h2>
+    <div id="phoneMsg" hidden></div>
     <div id="invList" class="scroll"></div>
   </section>
 

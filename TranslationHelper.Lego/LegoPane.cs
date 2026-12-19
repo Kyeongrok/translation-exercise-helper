@@ -17,7 +17,10 @@ public sealed record LegoAsk(
 ///                   claude-start {kind}, delta {text}, claude-done {kind, text, sessionId, error, cancelled}
 ///                   catalog-ready {error}
 ///   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel, catalog, export-model {fileName, content}, save-pdf {fileName}
-///   호스트 → 화면(추가): pdf-done {path, error}
+///   호스트 → 화면(추가): pdf-done {path, error}, phone {on, addresses, error, sent},
+///                         phone-inventory {from, items:[{part, name, color, qty}]}, pack {requestId, id}
+///   화면 → 호스트(추가): phone {on} — 휴대폰(키즈 한글)과 주고받는 서버를 켜고 끈다,
+///                         packed {requestId, content, error} — pack 에 대한 답(휴대폰용 도면 본문)
 /// </summary>
 public sealed class LegoPane : WebPane
 {
@@ -67,6 +70,26 @@ public sealed class LegoPane : WebPane
     /// <summary>부품 목록이 준비됐다(화면은 /lego-api/parts.json 을 받는다). 실패면 error.</summary>
     public void CatalogReady(string? error) => Post(new { type = "catalog-ready", error });
 
+    /// <summary>휴대폰으로 보내기 서버를 켜거나(true) 끄라는 요청.</summary>
+    public event Action<bool>? PhoneRequested;
+
+    public void Phone(bool on, IReadOnlyList<string> addresses, string? error = null, string? sent = null)
+        => Post(new { type = "phone", on, addresses, error, sent });
+
+    /// <summary>휴대폰이 보낸 부품 목록을 화면에 넘긴다(더할지 바꿀지는 화면이 묻는다).</summary>
+    public void PhoneInventory(string from, IReadOnlyList<PhonePart> items) => Post(new
+    {
+        type = "phone-inventory",
+        from,
+        items = items.Select(i => new { part = i.Part, name = i.Name, color = i.Color, qty = i.Qty }),
+    });
+
+    /// <summary>설계 하나를 휴대폰용 도면으로 만들어 달라고 한다. 답은 <see cref="Packed"/>.</summary>
+    public void Pack(string requestId, string id) => Post(new { type = "pack", requestId, id });
+
+    /// <summary>pack 에 대한 답: 요청 id, 본문(실패면 null).</summary>
+    public event Action<string, string?>? Packed;
+
     public void Init(LegoStore store, string libraryState) => Post(new
     {
         type = "init",
@@ -109,6 +132,13 @@ public sealed class LegoPane : WebPane
                 break;
             case "save-pdf":
                 SavePdfRequested?.Invoke(Str(message, "fileName"));
+                break;
+            case "phone":
+                PhoneRequested?.Invoke(message.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True);
+                break;
+            case "packed":
+                Packed?.Invoke(Str(message, "requestId"),
+                    message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String ? content.GetString() : null);
                 break;
             case "export-model":
                 ExportRequested?.Invoke(Str(message, "fileName"), Str(message, "content"));

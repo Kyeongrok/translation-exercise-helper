@@ -36,7 +36,7 @@ const partInfo = new Map();
 const KOREAN_COLORS = {
   검정: 0, 검은색: 0, 까망: 0, 파랑: 1, 파란색: 1, 초록: 2, 녹색: 2, 초록색: 2, 빨강: 4, 빨간색: 4, 갈색: 70,
   회색: 71, 밝은회색: 71, 진회색: 72, 어두운회색: 72, 흰색: 15, 하양: 15, 노랑: 14, 노란색: 14, 주황: 25, 주황색: 25,
-  분홍: 13, 핑크: 13, 보라: 22, 보라색: 22, 황갈색: 19, 베이지: 19, 하늘색: 9, 연두: 10, 연두색: 10, 투명: 47, 라임: 27,
+  분홍: 13, 핑크: 13, 보라: 22, 보라색: 22, 황갈색: 19, 베이지: 19, 하늘: 9, 하늘색: 9, 연두: 10, 연두색: 10, 투명: 47, 라임: 27,
 };
 
 const normName = (s) => String(s).toLowerCase().replace(/[\s_\-]/g, "");
@@ -587,6 +587,73 @@ $("exportBtn").addEventListener("click", async () => {
   $("bulkMsg").textContent = `${inventory.length}줄을 클립보드에 복사했어요`;
 });
 
+// ── 휴대폰과 주고받기: 켜 두면 같은 Wi-Fi의 키즈 한글이 설계를 받아 가고, 부품 목록을 보내온다(호스트가 작은 서버를 연다).
+let phoneOn = false;
+let phoneInbox = null;   // 휴대폰이 보낸 목록 {from, items} — 더할지 바꿀지 고를 때까지
+let phoneState = {};
+$("phoneBtn").addEventListener("click", () => post({ type: "phone", on: !phoneOn }));
+
+function renderPhone(msg = phoneState) {
+  phoneState = msg;
+  phoneOn = !!msg.on;
+  const btn = $("phoneBtn"), box = $("phoneMsg");
+  btn.classList.toggle("on", phoneOn);
+  btn.textContent = phoneOn ? "📱 연결됨 (끄기)" : "📱 휴대폰 연결";
+  box.classList.toggle("err", !!msg.error);
+  if (msg.error) {
+    box.hidden = false;
+    box.textContent = `휴대폰 연결을 켜지 못했어요: ${msg.error}`;
+    return;
+  }
+  box.hidden = !phoneOn && !phoneInbox;
+  let html = "";
+  if (phoneOn) {
+    const addrs = (msg.addresses || []).map((a) => `<b>${esc(a)}</b>`).join(" 또는 ") || "(이 컴퓨터 주소를 찾지 못했어요)";
+    html =
+      `키즈 한글 → 내 레고에서\n · 🏗 도면 → <b>💻 컴퓨터에서 받기</b>: 여기 설계를 받아 가요\n · 목록 → <b>💻 컴퓨터로 보내기</b>: 그 목록을 내 부품으로 보내요\n` +
+      `같은 Wi-Fi면 저절로 찾아요. 못 찾으면 주소 ${addrs} 를 적으세요.` +
+      (msg.sent ? `\n✅ 휴대폰이 「${esc(msg.sent)}」 설계를 받아 갔어요.` : "");
+  }
+  if (phoneInbox) {
+    const total = phoneInbox.items.reduce((s, i) => s + i.qty, 0);
+    html += `${html ? "\n\n" : ""}📥 휴대폰에서 「${esc(phoneInbox.from)}」 ${phoneInbox.items.length}가지 · ${total}개가 왔어요.\n` +
+      `<button data-inbox="add">내 부품에 더하기</button> <button data-inbox="replace">내 부품을 이걸로 바꾸기</button> <button data-inbox="drop" class="link">버리기</button>`;
+  }
+  box.innerHTML = html;
+}
+
+$("phoneMsg").addEventListener("click", (e) => {
+  const action = e.target.closest("[data-inbox]")?.dataset.inbox;
+  if (!action || !phoneInbox) return;
+  if (action !== "drop") {
+    if (action === "replace") inventory = [];
+    let unknown = 0;
+    for (const it of phoneInbox.items) {
+      // 키즈 한글의 색은 한글 이름(빨강, 하늘…). 색을 모르는 부품은 회색으로 넣는다.
+      let color = resolveColor(it.color);
+      if (color === null) { color = 71; unknown++; }
+      addItem(it.part, color, it.qty);
+    }
+    saveInventory();
+    renderInventory();
+    $("bulkMsg").textContent = `휴대폰에서 ${phoneInbox.items.length}줄 ${action === "replace" ? "으로 바꿨어요" : "더했어요"}` + (unknown ? ` (색 모르는 ${unknown}줄은 회색)` : "");
+  }
+  phoneInbox = null;
+  renderPhone();
+});
+
+// 휴대폰이 설계를 달라고 하면 호스트가 부탁한다: 「휴대폰용 도면 저장」과 같은 .mpd 를 만들어 돌려준다.
+async function packForPhone({ requestId, id }) {
+  try {
+    const d = designs.find((x) => x.id === id);
+    if (!d || library !== "ready") throw new Error("no design or library");
+    const { text } = await packDesign(d);
+    post({ type: "packed", requestId, content: text });
+  } catch (err) {
+    post({ type: "packed", requestId, content: null, error: String(err?.message || err) });
+  }
+}
+
 // ───────────────────────── 부품 목록(카탈로그)
 
 let catalog = [];            // [{id, name, category, decorated, key}]
@@ -785,6 +852,22 @@ $("invList").addEventListener("mousedown", (e) => { if (!e.target.closest("butto
 $("colorIn").addEventListener("change", () => {
   if (catSelected && $("partIn").value.trim() === catSelected && resolveColor($("colorIn").value) !== null) previewPartId(catSelected, previewColor());
 });
+
+// ── 부품 목록은 제목을 눌러 접고 편다. 기본은 접힘, 편 상태는 기억한다.
+(() => {
+  const KEY = "lego.catOpen";
+  const set = (open) => {
+    $("inv").classList.toggle("cat-closed", !open);
+    $("catFold").textContent = open ? "▾" : "▸";
+    localStorage.setItem(KEY, open ? "1" : "0");
+  };
+  set(localStorage.getItem(KEY) === "1");
+  $("catHead").addEventListener("click", () => {
+    const open = $("inv").classList.contains("cat-closed");
+    set(open);
+    if (open) $("catSearch").focus();
+  });
+})();
 
 // ── 부품 목록 / 내 부품 사이 경계를 끌어 크기를 나눈다. 부품 목록 높이를 왼쪽 칸 높이의 비율로 기억한다.
 (() => {
@@ -1536,6 +1619,16 @@ webview?.addEventListener("message", (e) => {
       break;
     }
     case "claude-start":
+      break;
+    case "phone":
+      renderPhone(msg);
+      break;
+    case "phone-inventory":
+      phoneInbox = { from: msg.from, items: msg.items || [] };
+      renderPhone();
+      break;
+    case "pack":
+      packForPhone(msg);
       break;
     case "pdf-done":
       if (booklet) $("bkStatus").textContent = msg.error ? `PDF 저장 실패: ${msg.error}` : msg.path ? `PDF로 저장했어요: ${msg.path}` : `${booklet.pages.length - 1}단계`;
