@@ -43,6 +43,10 @@
     #colorBox input { width: 100%; padding-left: 28px; }
     #colorSw { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); pointer-events: none; }
     #colorSw.empty { border: 1px dashed #666; background: none !important; }
+    #invMenu { position: fixed; z-index: 50; min-width: 170px; background: #252526; border: 1px solid #454545; border-radius: 6px; box-shadow: 0 6px 18px #0009; padding: 4px 0; }
+    #invMenu div { padding: 5px 14px; cursor: pointer; white-space: nowrap; }
+    #invMenu div:hover { background: #04395e; }
+    #invMenu hr { border: 0; border-top: 1px solid #454545; margin: 4px 0; }
     #colorPop { position: absolute; z-index: 20; top: calc(100% + 3px); left: 0; width: 270px; max-height: 320px; overflow-y: auto;
       background: #252526; border: 1px solid #454545; border-radius: 6px; box-shadow: 0 6px 18px #0009; padding: 4px 0; }
     .copt { display: flex; align-items: center; gap: 9px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
@@ -224,6 +228,7 @@
     <h2 id="invHead"><span>내 부품 <small id="invTotal"></small></span><button id="phoneBtn" class="link" type="button" title="같은 Wi-Fi의 휴대폰(키즈 한글)이 설계를 받아 가고, 부품 목록을 보낼 수 있게 한다">📱 휴대폰 연결</button></h2>
     <div id="phoneMsg" hidden></div>
     <div id="invList" class="scroll"></div>
+    <div id="invMenu" hidden><div data-act="color">다른 색으로 추가</div><div data-act="view">3D로 보기</div><hr /><div data-act="del">지우기</div></div>
   </section>
 
   <section id="view">

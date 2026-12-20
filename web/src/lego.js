@@ -95,9 +95,10 @@ function filterColors(text) {
   return { list: hits.map((c) => c.code), split: 0 };
 }
 
-function openColorPop() {
+// all: 칸에 적힌 글과 상관없이 모든 색을 보인다(이미 고른 색이 있을 때 누르면).
+function openColorPop(all = false) {
   if (!colors.size) return;
-  const { list, split } = filterColors($("colorIn").value);
+  const { list, split } = filterColors(all ? "" : $("colorIn").value);
   colorOptions = list;
   const chosen = resolveColor($("colorIn").value);
   colorAct = Math.max(0, list.indexOf(chosen));
@@ -128,15 +129,17 @@ function updateColorSwatch() {
   sw.style.cssText = code === null ? "" : `--c:${colorHex(code)};${isTrans(code) ? "" : `background:${colorHex(code)}`}`;
 }
 
-$("colorIn").addEventListener("focus", openColorPop);
-$("colorIn").addEventListener("click", openColorPop);
+// 이미 고른 색("Blue (1)")이 있으면 걸러 내지 않고 전체 목록을 보여 준다. 글자를 치면 그때부터 거른다.
+const openColorPopAll = () => { if ($("colorPop").hidden) openColorPop(resolveColor($("colorIn").value) !== null); };
+$("colorIn").addEventListener("focus", openColorPopAll);
+$("colorIn").addEventListener("click", openColorPopAll);
 $("colorIn").addEventListener("input", () => { updateColorSwatch(); openColorPop(); });
 $("colorIn").addEventListener("blur", () => setTimeout(closeColorPop, 100));
 $("colorIn").addEventListener("keydown", (e) => {
   const pop = $("colorPop");
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
-    if (pop.hidden) return openColorPop();
+    if (pop.hidden) return openColorPop(resolveColor($("colorIn").value) !== null);
     if (!colorOptions.length) return;
     colorAct = (colorAct + (e.key === "ArrowDown" ? 1 : -1) + colorOptions.length) % colorOptions.length;
     pop.querySelectorAll(".copt").forEach((el) => el.classList.toggle("act", +el.dataset.code === colorOptions[colorAct]));
@@ -462,6 +465,53 @@ $("invList").addEventListener("click", (e) => {
   const row = e.target.closest(".item");
   if (row) previewPart(+row.dataset.i);
 });
+
+// ── 내 부품 줄 오른쪽 단추 메뉴
+function closeInvMenu() { $("invMenu").hidden = true; }
+
+$("invList").addEventListener("contextmenu", (e) => {
+  const row = e.target.closest(".item");
+  if (!row) return;
+  e.preventDefault();
+  const i = +row.dataset.i;
+  const menu = $("invMenu");
+  menu.dataset.i = i;
+  menu.hidden = false;
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = Math.min(e.clientX, innerWidth - w - 4) + "px";
+  menu.style.top = Math.min(e.clientY, innerHeight - h - 4) + "px";
+});
+
+$("invMenu").addEventListener("click", (e) => {
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (!act) return;
+  const i = +$("invMenu").dataset.i;
+  const it = inventory[i];
+  closeInvMenu();
+  if (!it) return;
+  if (act === "color") {
+    // 같은 부품을 다른 색으로: 번호를 채우고 색 칸을 비운 채 색 목록을 연다.
+    $("colorIn").value = "";
+    updateColorSwatch();
+    $("qtyIn").value = 1;
+    selectCatalogPart(it.part);
+    $("partDesc").classList.remove("bad");
+    $("partDesc").textContent = `${it.part} 를 다른 색으로 · 색을 고르고 Enter`;
+    $("colorIn").focus();
+    openColorPop(true);
+  } else if (act === "view") {
+    previewPart(i);
+  } else if (act === "del") {
+    inventory.splice(i, 1);
+    selectedPart = -1;
+    saveInventory();
+    renderInventory();
+  }
+});
+document.addEventListener("mousedown", (e) => { if (!e.target.closest("#invMenu")) closeInvMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeInvMenu(); });
+window.addEventListener("blur", closeInvMenu);
+$("invList").addEventListener("scroll", closeInvMenu);
 
 $("invList").addEventListener("change", (e) => {
   const q = e.target.closest("[data-qty]");
