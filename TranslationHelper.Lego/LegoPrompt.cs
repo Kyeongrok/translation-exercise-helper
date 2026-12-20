@@ -63,7 +63,8 @@ public static class LegoPrompt
             : $"이 부품으로 만들 수 있는 모델 아이디어를 4~6개 추천해 줘. 바라는 것: {request.Trim()}");
         sb.AppendLine("부품이 충분해서 실제로 그럴듯하게 만들 수 있는 것만 고른다. 설계(LDraw)는 아직 쓰지 않는다.");
         sb.AppendLine("다른 말 없이 ```json 코드 블록 하나로만 답한다. 형식:");
-        sb.AppendLine("""[{"title": "짧은 이름", "description": "한두 문장. 어떤 부품을 어디에 쓰는지", "difficulty": "쉬움|보통|어려움"}]""");
+        sb.AppendLine("""[{"title": "짧은 이름", "description": "한두 문장. 어떤 부품을 어디에 쓰는지", "difficulty": "쉬움|보통|어려움", "parts": [{"part": "3001", "color": 4, "qty": 2}]}]""");
+        sb.AppendLine("parts 에는 그 모델에 쓸 주요 부품(목록에 있는 번호·색 코드, 대략의 개수)을 많이 쓰는 순서로 4~10개 적는다.");
         return sb.ToString();
     }
 

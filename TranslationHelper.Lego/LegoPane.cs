@@ -13,10 +13,10 @@ public sealed record LegoAsk(
 
 /// <summary>
 /// 레고 화면(부품 목록 + 3D 뷰어 + 추천). 화면과 주고받는 메시지:
-///   호스트 → 화면: init {inventory, designs, library}, library {state, progress, error},
+///   호스트 → 화면: init {inventory, designs, groups, library}, library {state, progress, error},
 ///                   claude-start {kind}, delta {text}, claude-done {kind, text, sessionId, error, cancelled}
 ///                   catalog-ready {error}
-///   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel, catalog, export-model {fileName, content}, save-pdf {fileName}
+///   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, save-groups {groups}, download-library, ask {...}, cancel, catalog, export-model {fileName, content}, save-pdf {fileName}
 ///   호스트 → 화면(추가): pdf-done {path, error}, phone {on, addresses, error, sent},
 ///                         phone-inventory {from, items:[{part, name, color, qty}]}, pack {requestId, id}
 ///   화면 → 호스트(추가): phone {on} — 휴대폰(키즈 한글)과 주고받는 서버를 켜고 끈다,
@@ -39,6 +39,7 @@ public sealed class LegoPane : WebPane
     public event Action? Ready;
     public event Action<List<InventoryItem>>? InventoryChanged;
     public event Action<List<LegoDesign>>? DesignsChanged;
+    public event Action<List<PartGroup>>? GroupsChanged;
     public event Action? DownloadRequested;
     public event Action<LegoAsk>? AskRequested;
     public event Action? CancelRequested;
@@ -95,6 +96,7 @@ public sealed class LegoPane : WebPane
         type = "init",
         inventory = store.Inventory,
         designs = store.Designs,
+        groups = store.Groups,
         library = libraryState,
     });
 
@@ -120,6 +122,9 @@ public sealed class LegoPane : WebPane
                 break;
             case "save-designs":
                 DesignsChanged?.Invoke(message.GetProperty("designs").Deserialize<List<LegoDesign>>(Json) ?? []);
+                break;
+            case "save-groups":
+                GroupsChanged?.Invoke(message.GetProperty("groups").Deserialize<List<PartGroup>>(Json) ?? []);
                 break;
             case "download-library":
                 DownloadRequested?.Invoke();

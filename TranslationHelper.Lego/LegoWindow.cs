@@ -54,6 +54,11 @@ public sealed class LegoWindow : HelperWindow
             store.Designs = designs;
             store.Save();
         };
+        pane.GroupsChanged += groups =>
+        {
+            store.Groups = groups;
+            store.Save();
+        };
         pane.PhoneRequested += on =>
         {
             if (!on)

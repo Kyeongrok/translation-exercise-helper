@@ -14,6 +14,14 @@ public sealed class InventoryItem
     public int Qty { get; set; }
 }
 
+/// <summary>내 부품 중 일부를 묶은 그룹. Keys 는 "부품번호(소문자)|색코드".</summary>
+public sealed class PartGroup
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<string> Keys { get; set; } = [];
+}
+
 /// <summary>Claude 가 설계한 모델 하나.</summary>
 public sealed class LegoDesign
 {
@@ -29,6 +37,13 @@ public sealed class LegoDesign
     public string SessionId { get; set; } = "";
 
     public DateTime CreatedAt { get; set; }
+
+    /// <summary>그룹 부품만으로 만든 설계면 그 그룹 이름과 그때의 부품 key. 검사할 때 이 부품만 가진 것으로 본다.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? GroupName { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? GroupKeys { get; set; }
 }
 
 /// <summary>레고 화면의 저장 데이터. %AppData%\TranslationHelper\lego.json.</summary>
@@ -42,6 +57,7 @@ public sealed class LegoStore
 
     public List<InventoryItem> Inventory { get; set; } = [];
     public List<LegoDesign> Designs { get; set; } = [];
+    public List<PartGroup> Groups { get; set; } = [];
 
     public TutorOptions Claude { get; set; } = new() { Model = "opus" };
 
@@ -60,6 +76,7 @@ public sealed class LegoStore
             {
                 loaded.Inventory ??= [];
                 loaded.Designs ??= [];
+                loaded.Groups ??= [];
                 loaded.Claude ??= new TutorOptions();
                 return loaded;
             }

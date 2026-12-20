@@ -17,6 +17,9 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 // ───────────────────────── 상태
 
 let inventory = [];          // [{part, color, qty}]
+let groups = [];             // [{id, name, keys: ["3001|4", ...]}] — 내 부품 중 일부를 묶은 것
+let activeGroup = "";        // 고른 그룹 id. 비면 전체 부품
+const picked = new Set();    // 그룹이 없을 때 체크한 부품 key
 let designs = [];            // [{id, title, request, explanation, ldraw, sessionId, createdAt}]
 let library = "missing";     // missing | downloading | ready
 let colors = new Map();      // code → {code, name, hex}
@@ -397,6 +400,106 @@ async function fetchPartInfo(id) {
 
 // ───────────────────────── 부품 목록
 
+const itemKey = (it) => `${it.part.toLowerCase()}|${it.color}`;
+const groupById = (id) => groups.find((g) => g.id === id) || null;
+
+// 그룹에 든 부품 중 아직 가진 것만(지운 부품은 빠진다).
+function groupItems(g) {
+  const keys = new Set(g.keys);
+  return inventory.filter((it) => keys.has(itemKey(it)));
+}
+
+// 추천·설계에 넘길 부품: 그룹을 골랐으면 그 그룹 것만.
+const activeItems = () => (groupById(activeGroup) ? groupItems(groupById(activeGroup)) : inventory);
+
+function saveGroups() {
+  post({ type: "save-groups", groups });
+}
+
+function renderGroups() {
+  const g = groupById(activeGroup);
+  if (!g) activeGroup = "";
+  const sel = $("grpSel");
+  sel.innerHTML = `<option value="">전체 부품</option>` + groups.map((x) => {
+    const n = groupItems(x).length;
+    return `<option value="${esc(x.id)}">${esc(x.name)} (${n}종)</option>`;
+  }).join("");
+  sel.value = activeGroup;
+  $("grpMake").hidden = !!g || picked.size === 0;
+  $("grpMake").textContent = `체크한 ${picked.size}종으로 그룹 만들기`;
+  $("grpClear").hidden = !!g || picked.size === 0;
+  $("grpAll").hidden = !!g || !inventory.length || picked.size > 0;
+  $("grpEdit").hidden = !g;
+  if (g && document.activeElement !== $("grpName")) $("grpName").value = g.name;
+  if (g || picked.size === 0) $("grpNew").hidden = true;
+
+  // 추천 칸에 지금 어떤 부품으로 하는지 보여 준다.
+  const note = $("grpNote");
+  if (g) {
+    const items = groupItems(g);
+    note.innerHTML = `🧩 그룹 <b>${esc(g.name)}</b>의 부품만 써요 · ${items.length}종 ${items.reduce((s, i) => s + i.qty, 0)}개`;
+    note.hidden = false;
+  } else note.hidden = true;
+}
+
+$("grpSel").addEventListener("change", () => {
+  activeGroup = $("grpSel").value;
+  picked.clear();
+  renderInventory();
+});
+$("grpAll").addEventListener("click", () => {
+  for (const it of inventory) picked.add(itemKey(it));
+  renderInventory();
+});
+$("grpClear").addEventListener("click", () => { picked.clear(); renderInventory(); });
+$("grpMake").addEventListener("click", () => {
+  $("grpNew").hidden = false;
+  $("grpNewName").value = `그룹 ${groups.length + 1}`;
+  $("grpNewName").select();
+  $("grpNewName").focus();
+});
+function makeGroup() {
+  const name = $("grpNewName").value.trim();
+  if (!name || !picked.size) return;
+  const g = { id: Date.now().toString(36), name, keys: [...picked] };
+  groups.push(g);
+  picked.clear();
+  activeGroup = g.id;
+  saveGroups();
+  renderInventory();
+}
+$("grpNewOk").addEventListener("click", makeGroup);
+$("grpNewName").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); makeGroup(); }
+  else if (e.key === "Escape") { $("grpNew").hidden = true; }
+});
+$("grpName").addEventListener("change", () => {
+  const g = groupById(activeGroup);
+  const name = $("grpName").value.trim();
+  if (!g || !name) return renderGroups();
+  g.name = name;
+  saveGroups();
+  renderGroups();
+});
+$("grpName").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) $("grpName").blur(); });
+$("grpDel").addEventListener("click", () => {
+  const g = groupById(activeGroup);
+  if (!g) return;
+  // 확인 창 대신 두 번 누르게 한다.
+  if ($("grpDel").dataset.armed !== "1") {
+    $("grpDel").dataset.armed = "1";
+    $("grpDel").textContent = "정말 지우기";
+    setTimeout(() => { $("grpDel").dataset.armed = ""; $("grpDel").textContent = "그룹 지우기"; }, 2500);
+    return;
+  }
+  $("grpDel").dataset.armed = "";
+  $("grpDel").textContent = "그룹 지우기";
+  groups = groups.filter((x) => x !== g);
+  activeGroup = "";
+  saveGroups();
+  renderInventory();
+});
+
 function saveInventory() {
   post({ type: "save-inventory", items: inventory });
 }
@@ -414,6 +517,7 @@ async function renderInventory() {
     const owned = new Set(inventory.map((i) => i.part.toLowerCase()));
     $("catList").querySelectorAll(".cat").forEach((el) => el.classList.toggle("have", owned.has(el.dataset.id.toLowerCase())));
   }
+  renderGroups();
   const total = inventory.reduce((s, i) => s + i.qty, 0);
   $("invTotal").textContent = inventory.length ? `${inventory.length}종 · ${total}개` : "";
   const list = $("invList");
@@ -421,14 +525,20 @@ async function renderInventory() {
     list.innerHTML = `<div id="invEmpty">위 목록에서 부품을 고르고 색·개수를 정해 추가하세요.<br/>번호를 알면 번호 칸에 바로 써도 돼요.</div>`;
     return;
   }
-  list.innerHTML = inventory.map((it, i) => `
-    <div class="item ${i === selectedPart ? "sel" : ""}" data-i="${i}">
+  const g = groupById(activeGroup);
+  const inGroup = g ? new Set(g.keys) : null;
+  list.innerHTML = inventory.map((it, i) => {
+    const on = inGroup ? inGroup.has(itemKey(it)) : picked.has(itemKey(it));
+    return `
+    <div class="item ${i === selectedPart ? "sel" : ""} ${inGroup && !on ? "out" : ""}" data-i="${i}">
+      <input type="checkbox" data-chk="${i}" ${on ? "checked" : ""} title="${g ? "이 그룹에 넣기/빼기" : "골라서 그룹 만들기"}" />
       ${library === "ready" ? thumbImg(it.part, it.color) : ""}
       <span class="swatch" style="background:${colorHex(it.color)}"></span>
       <div class="name"><b>${esc(it.part)}</b> <span class="muted">${esc(colorName(it.color))}</span><div data-desc="${i}">…</div></div>
       <input type="number" min="0" value="${it.qty}" data-qty="${i}" title="개수 (0이면 지움)" />
       <button class="link" data-del="${i}" title="지우기">✕</button>
-    </div>`).join("");
+    </div>`;
+  }).join("");
   if (library !== "ready") {
     list.querySelectorAll("[data-desc]").forEach((el) => (el.textContent = ""));
     return;
@@ -439,7 +549,12 @@ async function renderInventory() {
       if (info.movedTo && inventory[i] === it) {
         // 옛 번호는 새 번호로 바꿔 둔다(같은 번호·색이 이미 있으면 합친다).
         inventory.splice(i, 1);
+        const oldKey = itemKey(it);
         addItem(info.movedTo, it.color, it.qty);
+        const newKey = itemKey({ part: info.movedTo, color: it.color });
+        for (const g of groups) if (g.keys.includes(oldKey)) g.keys = [...new Set(g.keys.map((k) => (k === oldKey ? newKey : k)))];
+        if (picked.delete(oldKey)) picked.add(newKey);
+        saveGroups();
         saveInventory();
         renderInventory();
         return;
@@ -514,6 +629,20 @@ window.addEventListener("blur", closeInvMenu);
 $("invList").addEventListener("scroll", closeInvMenu);
 
 $("invList").addEventListener("change", (e) => {
+  const chk = e.target.closest("[data-chk]");
+  if (chk) {
+    const it = inventory[+chk.dataset.chk];
+    if (!it) return;
+    const key = itemKey(it);
+    const g = groupById(activeGroup);
+    if (g) {
+      g.keys = chk.checked ? [...new Set([...g.keys, key])] : g.keys.filter((k) => k !== key);
+      saveGroups();
+    } else if (chk.checked) picked.add(key);
+    else picked.delete(key);
+    renderInventory();
+    return;
+  }
   const q = e.target.closest("[data-qty]");
   if (!q) return;
   const i = +q.dataset.qty;
@@ -880,6 +1009,14 @@ $("catList").addEventListener("mousedown", (e) => { if (!e.target.closest("butto
 $("invList").tabIndex = 0;
 $("invList").addEventListener("keydown", (e) => {
   if (e.target.matches("input")) return;
+  if (e.key === " " && selectedPart >= 0) {
+    // 스페이스: 고른 줄 체크(그룹 넣기/빼기)
+    e.preventDefault();
+    const chk = $("invList").querySelector(`[data-chk="${selectedPart}"]`);
+    if (chk) { chk.checked = !chk.checked; chk.dispatchEvent(new Event("change", { bubbles: true })); }
+    setTimeout(() => $("invList").focus());
+    return;
+  }
   if (NAV_KEYS.includes(e.key)) {
     e.preventDefault();
     const row = moveSelection($("invList"), ".item", $("invList").querySelector(".item.sel"), e.key);
@@ -1003,7 +1140,7 @@ async function libraryReady() {
 
 async function partsForPrompt() {
   const out = [];
-  for (const it of inventory) {
+  for (const it of activeItems()) {
     const info = library === "ready" ? await getPartInfo(it.part) : {};
     out.push({
       part: it.part,
@@ -1020,13 +1157,15 @@ async function partsForPrompt() {
 
 async function ask(kind, { title = "", request = "", design = null, problems = [] } = {}) {
   if (busy) return;
-  if (!inventory.length && kind !== "fix") {
-    lastError = "먼저 왼쪽에 가진 부품을 넣어 주세요.";
+  if (!activeItems().length && kind !== "fix") {
+    lastError = activeGroup ? "고른 그룹에 부품이 없어요. 체크해서 넣어 주세요." : "먼저 왼쪽에 가진 부품을 넣어 주세요.";
     renderOut();
     return;
   }
   lastError = "";
-  busy = { kind, title, request, text: "", designId: design?.id ?? null, started: Date.now() };
+  const g = kind === "fix" ? null : groupById(activeGroup);
+  busy = { kind, title, request, text: "", designId: design?.id ?? null, started: Date.now(),
+    group: g ? { name: g.name, keys: groupItems(g).map(itemKey) } : null };
   if (kind === "ideas") ideas = [];
   renderOut();
   post({
@@ -1108,6 +1247,7 @@ function onDone(msg) {
     ldraw,
     sessionId: msg.sessionId || "",
     createdAt: new Date().toISOString(),
+    ...(job.group ? { groupName: job.group.name, groupKeys: job.group.keys } : {}),
   };
   designs.unshift(design);
   saveDesigns();
@@ -1204,8 +1344,11 @@ function buildCheck(lines, missing, overlaps) {
     used.set(key, (used.get(key) || 0) + 1);
   }
   const have = new Map();
+  // 그룹으로 만든 설계는 그 그룹 부품만 가진 것으로 본다.
+  const only = current?.groupKeys ? new Set(current.groupKeys) : null;
   for (const it of inventory) {
     const key = `${it.part.toLowerCase()}|${it.color}`;
+    if (only && !only.has(key)) continue;
     have.set(key, (have.get(key) || 0) + it.qty);
   }
   const rows = [...used.entries()].map(([key, n]) => {
@@ -1215,7 +1358,7 @@ function buildCheck(lines, missing, overlaps) {
 
   const problems = [];
   for (const r of rows) {
-    if (r.have === 0) problems.push(`${r.part} ${colorName(r.color)}(${r.color}): 가진 목록에 없는 부품·색인데 ${r.used}개 썼음`);
+    if (r.have === 0) problems.push(`${r.part} ${colorName(r.color)}(${r.color}): ${only ? "이 그룹에" : "가진 목록에"} 없는 부품·색인데 ${r.used}개 썼음`);
     else if (r.used > r.have) problems.push(`${r.part} ${colorName(r.color)}(${r.color}): ${r.used}개 썼지만 ${r.have}개만 있음`);
   }
   for (const p of missing) problems.push(`${p}.dat: LDraw 라이브러리에 없는 부품 번호`);
@@ -1558,6 +1701,7 @@ function renderOut() {
       <div class="card">
         <div class="title">${esc(idea.title)}${idea.difficulty ? `<span class="tag">${esc(idea.difficulty)}</span>` : ""}</div>
         <p>${esc(idea.description)}</p>
+        ${ideaPartsHtml(idea)}
         <div class="row"><button class="primary" data-build="${i}" ${busy ? "disabled" : ""}>이걸로 설계</button></div>
       </div>`).join("");
   }
@@ -1565,6 +1709,7 @@ function renderOut() {
   if (current) {
     html += `<h3>지금 보는 설계</h3><div class="card">
       <div class="title">${esc(current.title)}</div>
+      ${current.groupName ? `<div class="muted">🧩 그룹 ${esc(current.groupName)}의 부품으로</div>` : ""}
       ${current.explanation ? `<p>${esc(current.explanation)}</p>` : ""}
       ${renderCheck()}
       <textarea id="fixReq" placeholder="더 바꾸고 싶은 점 (예: 지붕을 더 높게, 바퀴 추가)"></textarea>
@@ -1597,12 +1742,42 @@ function renderOut() {
   // 고치기 입력칸에 쓰던 글은 다시 그려도 남긴다.
   const fixText = $("fixReq")?.value ?? "";
   out.innerHTML = html;
+  observeThumbs(out);
   if ($("fixReq")) $("fixReq").value = fixText;
   const stream = $("stream");
   if (stream) stream.scrollTop = stream.scrollHeight;
 }
 
+// 아이디어에 쓰는 부품. Claude 가 준 parts 가 없으면(예전 답) 설명에 나온 번호를 내 부품에서 찾는다.
+function ideaParts(idea) {
+  const have = (part, color) => inventory.find((it) => it.part.toLowerCase() === String(part).toLowerCase() && (color == null || it.color === +color));
+  if (Array.isArray(idea.parts) && idea.parts.length) {
+    return idea.parts.filter((p) => p && p.part).map((p) => {
+      const it = have(p.part, p.color) || have(p.part);
+      return { part: it?.part ?? String(p.part), color: p.color != null ? +p.color : it?.color ?? 71, qty: +p.qty || 0 };
+    });
+  }
+  const found = [];
+  const text = ` ${idea.description || ""} `;
+  for (const it of inventory) {
+    const re = new RegExp(`(^|[^0-9a-z])${it.part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9a-z])`, "i");
+    if (re.test(text) && !found.some((f) => f.part === it.part)) found.push({ part: it.part, color: it.color, qty: 0 });
+  }
+  return found;
+}
+
+function ideaPartsHtml(idea) {
+  const parts = ideaParts(idea);
+  if (!parts.length || library !== "ready") return "";
+  return `<div class="ideaParts">${parts.map((p) => `
+    <span class="ip" data-prev="${esc(p.part)}" data-color="${p.color}" title="${esc(p.part)} ${esc(colorName(p.color))}${p.qty ? ` ×${p.qty}` : ""} — 누르면 3D로 보기">
+      ${thumbImg(p.part, p.color)}${p.qty ? `<small>×${p.qty}</small>` : ""}
+    </span>`).join("")}</div>`;
+}
+
 $("out").addEventListener("click", (e) => {
+  const prev = e.target.closest("[data-prev]");
+  if (prev) return previewPartId(prev.dataset.prev, +prev.dataset.color);
   const build = e.target.closest("[data-build]");
   if (build) {
     const idea = ideas[+build.dataset.build];
@@ -1652,6 +1827,7 @@ webview?.addEventListener("message", (e) => {
   switch (msg.type) {
     case "init":
       inventory = msg.inventory || [];
+      groups = msg.groups || [];
       designs = msg.designs || [];
       library = msg.library;
       renderLibrary();

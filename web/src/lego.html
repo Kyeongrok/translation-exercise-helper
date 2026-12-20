@@ -109,8 +109,21 @@
     #addForm { border-top: 1px solid var(--line); padding-top: 8px; }
     .item { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid #2c2c2c; cursor: pointer; }
     .item:hover { background: #2a2d2e; }
+    .item.out { opacity: .45; }
+    .item input[type=checkbox] { width: 16px; height: 16px; margin: 0; flex: none; cursor: pointer; }
+    #grpBar, #grpNew { display: flex; align-items: center; gap: 6px; padding: 0 12px 6px; flex-wrap: wrap; }
+    #grpSel { max-width: 180px; background: #2a2a2a; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; color: inherit; font: inherit; }
+    #grpEdit { display: flex; gap: 6px; align-items: center; flex: 1; min-width: 0; }
+    #grpEdit[hidden] { display: none; }
+    #grpName, #grpNewName { flex: 1; min-width: 0; }
+    #grpNote { font-size: 12px; color: var(--ok); margin-bottom: 6px; }
     .item.sel { background: #04395e; }
     .item .name { flex: 1; min-width: 0; }
+    .ideaParts { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 8px; }
+    .ideaParts .ip { position: relative; cursor: pointer; }
+    .ideaParts .ip img.thumb { width: 44px; height: 44px; }
+    .ideaParts .ip:hover img.thumb { outline: 1px solid #4fc1ff; }
+    .ideaParts .ip small { position: absolute; right: 1px; bottom: 0; font-size: 10px; color: #ddd; background: #000a; border-radius: 3px; padding: 0 3px; }
     .item .name b { font-weight: 600; color: #e6e6e6; }
     .item .name div { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .item .name div.bad { color: var(--err); }
@@ -227,6 +240,14 @@
     <div id="split" title="끌어서 위아래 크기 조절 (두 번 누르면 처음대로)"></div>
     <h2 id="invHead"><span>내 부품 <small id="invTotal"></small></span><button id="phoneBtn" class="link" type="button" title="같은 Wi-Fi의 휴대폰(키즈 한글)이 설계를 받아 가고, 부품 목록을 보낼 수 있게 한다">📱 휴대폰 연결</button></h2>
     <div id="phoneMsg" hidden></div>
+    <div id="grpBar">
+      <select id="grpSel" title="그룹을 고르면 추천·설계에 그 그룹 부품만 써요"></select>
+      <button id="grpAll" class="link" type="button" hidden>모두 체크</button>
+      <button id="grpMake" type="button" hidden></button>
+      <button id="grpClear" class="link" type="button" hidden>체크 풀기</button>
+      <span id="grpEdit" hidden><input id="grpName" title="그룹 이름 (고치고 Enter)" /><button id="grpDel" class="link" type="button">그룹 지우기</button></span>
+    </div>
+    <div id="grpNew" hidden><input id="grpNewName" placeholder="그룹 이름" /><button id="grpNewOk" class="primary" type="button">만들기</button></div>
     <div id="invList" class="scroll"></div>
     <div id="invMenu" hidden><div data-act="color">다른 색으로 추가</div><div data-act="view">3D로 보기</div><hr /><div data-act="del">지우기</div></div>
   </section>
@@ -245,6 +266,7 @@
   <section id="ai">
     <h2>추천 <small>Claude가 내 부품으로 설계</small></h2>
     <div id="askBox">
+      <div id="grpNote" hidden></div>
       <textarea id="req" placeholder="만들고 싶은 것 (비워 두면 알아서). 예: 작은 집, 자동차, 로봇"></textarea>
       <div class="row">
         <button id="ideasBtn">아이디어 추천</button>
