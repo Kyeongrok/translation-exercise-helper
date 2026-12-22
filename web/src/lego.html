@@ -140,6 +140,16 @@
     #step { width: 180px; }
     #stepLabel { width: 64px; color: var(--dim); font-size: 12px; }
 
+    /* 직접 조립 */
+    #buildBar { position: absolute; z-index: 10; left: 10px; right: 10px; top: 10px; padding: 8px 10px; background: #252526ee; border: 1px solid #454545; border-radius: 6px; }
+    #buildBar .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    #bTitle { flex: 1; min-width: 120px; }
+    #bColor { width: 150px; background: #2a2a2a; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; color: inherit; font: inherit; }
+    #bHint { margin-top: 6px; font-size: 12px; color: var(--dim); }
+    #bHint.warn { color: var(--warn); }
+    .item .left { font-size: 11px; color: var(--ok); white-space: nowrap; }
+    .item .left.none { color: var(--warn); }
+
     /* 추천 */
     #askBox { padding: 0 12px 10px; border-bottom: 1px solid var(--line); }
     #req { height: 58px; }
@@ -253,12 +263,29 @@
   </section>
 
   <section id="view">
-    <div id="canvasWrap"><div id="viewMsg"></div></div>
+    <div id="canvasWrap"><div id="viewMsg"></div>
+      <div id="buildBar" hidden>
+        <div class="row">
+          <input id="bTitle" title="모델 이름" />
+          <button id="bUndo" title="되돌리기 (Ctrl+Z)">↶</button>
+          <button id="bRedo" title="다시 하기 (Ctrl+Y)">↷</button>
+          <button id="bTurn" title="90° 돌리기 (R)">돌리기</button>
+          <button id="bTip" title="앞으로 90° 눕히기 (T)">눕히기</button>
+          <button id="bMove" title="고른 부품 옮기기 (M, 또는 끌기)">옮기기</button>
+          <select id="bColor" title="색 바꾸기"></select>
+          <button id="bDel" title="Delete">지우기</button>
+          <button id="bStep" title="여기까지를 한 단계로 묶고 다음 단계로 (조립 설명서가 이 단계로 나뉜다)"></button>
+          <button id="bDone" class="primary" title="놓을 때마다 저장돼 있어요">다 했어요</button>
+        </div>
+        <div id="bHint"></div>
+      </div>
+    </div>
     <div id="viewBar">
       <span id="viewTitle"></span>
       <span class="muted">단계</span>
       <input id="step" type="range" min="0" max="0" value="0" disabled />
       <span id="stepLabel"></span>
+      <button id="buildBtn" class="primary" title="부품을 골라 직접 놓아 조립한다">🧱 직접 조립</button>
       <button id="fitBtn" title="모델이 다 보이게">맞춤</button>
     </div>
   </section>

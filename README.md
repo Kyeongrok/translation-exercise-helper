@@ -83,6 +83,9 @@ dotnet run --project TranslationHelper/TranslationHelper.csproj
 | 3D 뷰어 | three.js + LDraw. 끌어서 돌리고 휠로 확대한다. **단계** 막대로 조립 순서를 따라간다. |
 | 추천 | **아이디어 추천**: Claude가 가진 부품으로 만들 수 있는 것을 몇 가지 고른다. **바로 설계**(Ctrl+Enter): Claude가 LDraw 모델을 짜서 3D로 그린다. |
 
+- **🧱 직접 조립**(3D 화면 아래): 내 부품이나 부품 목록에서 부품을 누르고 3D 화면에서 놓을 곳을 누른다. 스터드 칸에 맞춰 붙고, 다른 부품 위를 가리키면 그 위에 쌓인다. 내 부품에는 남은 개수가 보인다. 놓을 때마다 설계 기록에 저장되고, 검사·조립 설명서·휴대폰 도면도 그대로 된다. 설계의 **직접 고치기**로 이어서 고친다(Claude 설계는 사본을 만든다).
+  - 놓은 부품을 누르면 고른다. 끌거나 방향키(Shift: 반 칸, Ctrl: 1 LDU)로 옮기고 PageUp/PageDown으로 높이를 바꾼다. `R` 돌리기, `T` 눕히기, `M` 옮기기, Ctrl+D 하나 더, Delete 지우기, Esc 내려놓기, Ctrl+Z/Ctrl+Y 되돌리기/다시 하기.
+  - **다음 ▸**으로 조립 단계를 나누면 조립 설명서가 그 단계대로 나온다.
 - 처음 쓸 때 [LDraw 공식 부품 라이브러리](https://library.ldraw.org)(complete.zip, 약 140MB)를 내려받는다. `%LocalAppData%\TranslationHelper\ldraw-complete.zip`에 두고 풀지 않은 채 읽는다.
 - Claude에게는 부품마다 라이브러리에서 잰 실제 크기를 같이 보낸다.
 - 설계가 오면 쓴 개수와 가진 개수를 비교하고, 서로 겹친 부품을 찾는다. 문제가 있으면 **문제 고쳐 달라고 하기**로 같은 대화에서 고친 모델을 받는다.

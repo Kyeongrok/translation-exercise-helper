@@ -28,6 +28,7 @@ let current = null;          // 지금 보는 설계
 let check = null;            // current 의 검사 결과
 let selectedPart = -1;       // 미리 보는 부품 줄
 let busy = null;             // 진행 중인 Claude 요청 {kind, title, request, text, designId}
+let build = null;            // 직접 조립 중이면 그 상태(아래 「직접 조립」)
 let lastError = "";
 
 // 부품 번호 → Promise<{description, min, max} | {missing: true}>
@@ -249,7 +250,7 @@ function fit() {
   if (box.isEmpty()) return;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  grid.position.y = box.min.y;
+  grid.position.y = build ? -build.ground : box.min.y;
   const radius = Math.max(size.length() / 2, 30);
   const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
   const dir = new THREE.Vector3(0.75, 0.6, 1).normalize();
@@ -534,11 +535,12 @@ async function renderInventory() {
       <input type="checkbox" data-chk="${i}" ${on ? "checked" : ""} title="${g ? "이 그룹에 넣기/빼기" : "골라서 그룹 만들기"}" />
       ${library === "ready" ? thumbImg(it.part, it.color) : ""}
       <span class="swatch" style="background:${colorHex(it.color)}"></span>
-      <div class="name"><b>${esc(it.part)}</b> <span class="muted">${esc(colorName(it.color))}</span><div data-desc="${i}">…</div></div>
+      <div class="name"><b>${esc(it.part)}</b> <span class="muted">${esc(colorName(it.color))}</span> <span class="left" data-left="${i}" hidden></span><div data-desc="${i}">…</div></div>
       <input type="number" min="0" value="${it.qty}" data-qty="${i}" title="개수 (0이면 지움)" />
       <button class="link" data-del="${i}" title="지우기">✕</button>
     </div>`;
   }).join("");
+  updateLeft();
   if (library !== "ready") {
     list.querySelectorAll("[data-desc]").forEach((el) => (el.textContent = ""));
     return;
@@ -665,6 +667,7 @@ async function previewPart(i) {
 let previewToken = 0;
 async function previewPartId(id, color) {
   if (library !== "ready") return;
+  if (build) return hold(id, color); // 조립 중에는 보기 대신 손에 든다
   current = null;
   renderOut();
   // 빨리 여러 번 누르면 마지막에 누른 것만 그린다.
@@ -1133,7 +1136,7 @@ async function libraryReady() {
   renderCatalog();
   post({ type: "catalog" });
   if (current) showDesign(current);
-  else viewMessage("왼쪽 부품을 누르면 3D로 보여요.<br/>오른쪽에서 Claude에게 추천·설계를 받아 보세요.");
+  else viewMessage("왼쪽 부품을 누르면 3D로 보여요.<br/>아래 <b>🧱 직접 조립</b>으로 내가 쌓거나, 오른쪽에서 Claude에게 추천·설계를 받아 보세요.");
 }
 
 // ───────────────────────── Claude 요청
@@ -1234,7 +1237,8 @@ function onDone(msg) {
       d.explanation = block.rest || d.explanation;
       d.sessionId = msg.sessionId || d.sessionId;
       saveDesigns();
-      showDesign(d);
+      if (build) renderOut(); // 조립 중이면 화면을 뺏지 않는다(설계 기록에서 본다)
+      else showDesign(d);
       return;
     }
   }
@@ -1251,7 +1255,8 @@ function onDone(msg) {
   };
   designs.unshift(design);
   saveDesigns();
-  showDesign(design);
+  if (build) renderOut();
+  else showDesign(design);
 }
 
 function saveDesigns() {
@@ -1289,6 +1294,7 @@ async function loadDesign(d) {
 }
 
 async function showDesign(d) {
+  if (build) endBuild();
   previewToken++;
   current = d;
   selectedPart = -1;
@@ -1678,6 +1684,666 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && booklet) $("bkClose").click();
 });
 
+// ───────────────────────── 직접 조립
+
+// 부품을 골라 3D 화면에 직접 놓는다. 결과는 Claude 설계와 같은 LDraw 글로 저장하므로
+// 검사·조립 설명서·휴대폰 도면을 그대로 쓴다. 좌표는 모두 LDU(-Y 가 위), 화면(world)과는 y·z 부호가 반대다.
+//   items: [{part, color, pos:[x,y,z], rot:[a..i], step}] — 고칠 때는 새 객체로 바꾼다(되돌리기가 옛 목록을 그대로 쓴다).
+//   held: 마우스를 따라다니는 부품 {part, color, rot, from} — from 은 옮기는 중인 원래 부품
+const STUD = 20, PLATE = 8;
+const NO_ROT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const TURN_Y = [0, 0, 1, 0, 1, 0, -1, 0, 0];
+const TURN_X = [1, 0, 0, 0, 0, -1, 0, 1, 0];
+const mul3 = (a, b) => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => a[r * 3] * b[c] + a[r * 3 + 1] * b[c + 3] + a[r * 3 + 2] * b[c + 6]));
+const mat4 = (rot, pos) => new THREE.Matrix4().set(rot[0], rot[1], rot[2], pos[0], rot[3], rot[4], rot[5], pos[1], rot[6], rot[7], rot[8], pos[2], 0, 0, 0, 1);
+
+// ── 부품 모양: 스터드를 뺀 몸통 상자와 스터드 자리
+
+const shapes = new Map();        // 부품 → {missing} | {box, studs:[{p, up}]}
+const shapeLoads = new Map();
+const libTexts = new Map();
+const libText = (name) => {
+  if (!libTexts.has(name)) libTexts.set(name, fetchLibraryFile(name));
+  return libTexts.get(name);
+};
+
+async function findStuds(name, matrix, out, depth = 0) {
+  const text = await libText(name);
+  if (text === null || depth > 8) return;
+  if (/^(p\/)?stud[^/]*\.dat$/.test(name)) {
+    // stud3·stud4 같은 아랫면 관("Stud Tube …")은 끼우는 자리가 아니다.
+    if (!/tube|duplo/i.test(text.split(/\r?\n/)[0])) {
+      const p = new THREE.Vector3().applyMatrix4(matrix);
+      out.push({ p, up: new THREE.Vector3(0, -1, 0).transformDirection(matrix) });
+    }
+    return;
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim().split(/\s+/);
+    if (t[0] !== "1" || t.length < 15) continue;
+    const n = t.slice(2, 14).map(Number);
+    await findStuds(refName(t.slice(14).join(" ")), matrix.clone().multiply(mat4(n.slice(3), n.slice(0, 3))), out, depth + 1);
+  }
+}
+
+function loadShape(part) {
+  if (!shapeLoads.has(part)) shapeLoads.set(part, (async () => {
+    const info = await getPartInfo(part);
+    let shape = { missing: true, studs: [] };
+    if (!info.missing && info.min) {
+      const studs = [];
+      await findStuds(partFile(info.movedTo || part), new THREE.Matrix4(), studs);
+      const box = new THREE.Box3(new THREE.Vector3(...info.min), new THREE.Vector3(...info.max));
+      if (studs.some((s) => s.up.y < -0.9 && Math.abs(s.p.y - 4 - box.min.y) < 1)) box.min.y += 4;
+      shape = { box, studs };
+    }
+    shapes.set(part, shape);
+    return shape;
+  })());
+  return shapeLoads.get(part);
+}
+
+// 같은 부품·색은 한 번만 읽고 복제해 쓴다.
+const templates = new Map();
+function loadTemplate(part, color) {
+  const key = `${part}|${color}`;
+  if (!templates.has(key)) templates.set(key, (async () => {
+    await ensureMaterials();
+    return (await loadShape(part)).missing ? new THREE.Group() : parseLdraw(`1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 ${partFile(part)}\n`);
+  })());
+  return templates.get(key);
+}
+
+const boxOf = (it) => shapes.get(it.part)?.box?.clone().applyMatrix4(mat4(it.rot, it.pos)) ?? null;
+const toWorld = (v) => new THREE.Vector3(v.x, -v.y, -v.z);
+const toLdu = toWorld; // 같은 뒤집기
+
+function placeholder(template, it) {
+  const holder = new THREE.Group();
+  holder.add(template.clone());
+  holder.matrixAutoUpdate = false;
+  holder.matrix.copy(mat4(it.rot, it.pos));
+  holder.userData.item = it;
+  return holder;
+}
+
+// ── LDraw 글 ↔ 부품 목록
+
+function parseItems(ldraw) {
+  const items = [];
+  let step = 0, inStep = false;
+  for (const line of ldraw.split(/\r?\n/)) {
+    const t = line.trim().split(/\s+/);
+    if (t[0] === "0" && t[1] === "STEP" && inStep) { step++; inStep = false; }
+    if (t[0] !== "1" || t.length < 15) continue;
+    const n = t.slice(2, 14).map(Number);
+    const part = t.slice(14).join(" ").replace(/\\/g, "/").replace(/\.dat$/i, "").toLowerCase();
+    items.push({ part, color: +t[1], pos: n.slice(0, 3), rot: n.slice(3), step });
+    inStep = true;
+  }
+  return items;
+}
+
+function writeItems(title, items) {
+  const num = (v) => String(Math.round(v * 1000) / 1000 + 0); // -0 을 0 으로
+  const out = [`0 ${title}`, "0 Name: model.ldr"];
+  items.forEach((it, i) => {
+    if (i && it.step !== items[i - 1].step) out.push("0 STEP");
+    out.push(`1 ${it.color} ${[...it.pos, ...it.rot].map(num).join(" ")} ${it.part}.dat`);
+  });
+  return out.join("\n") + "\n";
+}
+
+// ── 시작과 끝
+
+async function startBuild(from = null) {
+  if (library !== "ready") {
+    lastError = "직접 조립하려면 왼쪽에서 부품 라이브러리를 먼저 내려받으세요.";
+    return renderOut();
+  }
+  if (build) endBuild();
+  if (from && /^0\s+FILE\b/m.test(from.ldraw)) {
+    lastError = "이 설계는 여러 모델이 한 파일에 묶여 있어 직접 고칠 수 없어요.";
+    return renderOut();
+  }
+  lastError = "";
+  previewToken++;
+  // Claude 설계는 원본을 남기고 사본을 고친다(이어지는 대화는 고친 모양을 모르므로 끊는다).
+  const design = from && !from.sessionId ? from : {
+    id: Date.now().toString(36), title: from ? `${from.title} (직접 고침)` : `내가 만든 모델 ${designs.filter((d) => /^내가 만든 모델/.test(d.title)).length + 1}`,
+    request: "", explanation: "", ldraw: from?.ldraw ?? "", sessionId: "", createdAt: new Date().toISOString(),
+  };
+  const items = parseItems(design.ldraw);
+  build = { design, items, undo: [], redo: [], held: null, sel: null, ghost: null, ground: 0, step: Math.max(0, ...items.map((i) => i.step)), message: "" };
+  current = design;
+  selectedPart = -1;
+  check = null;
+  const session = build;
+
+  const root = new THREE.Group();
+  showGroup(root, "");
+  viewMessage("");
+  $("step").disabled = true;
+  $("viewTitle").textContent = "직접 조립 중";
+  $("buildBar").hidden = false;
+  $("buildBtn").hidden = true;
+  $("bTitle").value = design.title;
+  $("bColor").innerHTML = filterColors("").list.map((c) => `<option value="${c}">${esc(KOREAN_NAME[c] ? `${KOREAN_NAME[c]} · ` : "")}${esc(colorName(c))}</option>`).join("");
+  grid.position.y = 0;
+  camera.position.set(260, 280, 380);
+  controls.target.set(0, 0, 0);
+  camera.near = 2;
+  camera.far = 20000;
+  camera.updateProjectionMatrix();
+  renderInventory();
+  await refreshBuild();
+  if (build !== session) return;
+  const boxes = build.items.map(boxOf).filter(Boolean);
+  if (boxes.length) {
+    build.ground = Math.max(...boxes.map((b) => b.max.y));
+    fit();
+  }
+}
+
+// 조립 화면을 닫는다. 놓을 때마다 저장하므로 따로 저장할 것은 없다.
+function endBuild() {
+  const { design } = build;
+  dropHeld();
+  showSelection(null);
+  build = null;
+  $("buildBar").hidden = true;
+  $("buildBtn").hidden = false;
+  controls.enabled = true;
+  if (model) { scene.remove(model); model = null; }
+  // 복제한 부품들이 모양(geometry)을 같이 쓰므로 여기서 한꺼번에 치운다.
+  for (const t of templates.values()) t.then((g) => g.traverse((o) => o.geometry?.dispose()));
+  templates.clear();
+  updateLeft();
+  return design;
+}
+
+function finishBuild() {
+  const design = endBuild();
+  if (designs.includes(design)) return showDesign(design);
+  current = null;
+  $("viewTitle").textContent = "";
+  viewMessage("왼쪽 부품을 누르면 3D로 보여요.");
+  renderOut();
+}
+
+// ── 바뀐 것 반영: 되돌리기 기록 → 저장 → 다시 그리기
+
+function commit(items, { sel = null, record = true } = {}) {
+  if (record) {
+    build.undo.push(build.items);
+    if (build.undo.length > 200) build.undo.shift();
+    build.redo = [];
+  }
+  build.items = items;
+  build.sel = sel;
+  saveBuild();
+  return refreshBuild();
+}
+
+function saveBuild() {
+  const { design, items } = build;
+  design.ldraw = writeItems(design.title, items);
+  if (!designs.includes(design)) {
+    if (!items.length) return;
+    designs.unshift(design);
+  } else if (!items.length) designs = designs.filter((d) => d !== design); // 빈 모델은 기록에 두지 않는다
+  saveDesigns();
+}
+
+function stepHistory(from, to) {
+  if (build.held) return cancelHeld();
+  if (!from.length) return;
+  to.push(build.items);
+  const items = from.pop();
+  commit(items, { record: false });
+}
+
+let refreshToken = 0;
+async function refreshBuild() {
+  const session = build, token = ++refreshToken;
+  const list = build.items;
+  const loaded = await Promise.all(list.map((it) => loadShape(it.part).then(() => loadTemplate(it.part, it.color))));
+  if (build !== session || token !== refreshToken) return;
+  const old = new Map(model.children.map((h) => [h.userData.item, h]));
+  model.clear();
+  list.forEach((it, i) => model.add(old.get(it) ?? placeholder(loaded[i], it)));
+  model.updateMatrixWorld(true);
+
+  const lines = list.map((it, i) => ({ no: i + 1, color: it.color, part: it.part }));
+  const missing = [...new Set(list.filter((it) => shapes.get(it.part).missing).map((it) => it.part))];
+  check = buildCheck(lines, missing, buildOverlaps(list, lines));
+  showSelection(build.sel);
+  updateLeft();
+  renderBuildBar();
+  renderOut();
+}
+
+function buildOverlaps(items, lines) {
+  const boxes = items.map(boxOf);
+  const out = [];
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      if (boxes[i] && boxes[j] && collide(boxes[i], boxes[j])) out.push([lines[i], lines[j]]);
+      if (out.length >= 12) return out;
+    }
+  }
+  return out;
+}
+
+const collide = (a, b) => ["x", "y", "z"].every((k) => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > 3);
+
+// 내 부품 줄마다 아직 안 쓴 개수
+function leftOf(part, color) {
+  const same = (it) => it.part.toLowerCase() === part.toLowerCase() && it.color === color;
+  return inventory.filter(same).reduce((s, it) => s + it.qty, 0) - (build ? build.items.filter(same).length : 0);
+}
+
+function updateLeft() {
+  $("invList").querySelectorAll("[data-left]").forEach((el) => {
+    const it = inventory[+el.dataset.left];
+    const left = build && it ? leftOf(it.part, it.color) : 0;
+    el.hidden = !build;
+    el.textContent = left >= 0 ? `남은 ${left}` : `${-left}개 모자람`;
+    el.classList.toggle("none", left <= 0);
+  });
+}
+
+function renderBuildBar() {
+  const { held, sel, undo, redo, items, step } = build;
+  const target = held || sel;
+  $("bUndo").disabled = !undo.length && !held;
+  $("bRedo").disabled = !redo.length;
+  $("bTurn").disabled = $("bTip").disabled = $("bColor").disabled = !target;
+  $("bDel").disabled = !target;
+  $("bDel").textContent = held ? "내려놓기" : "지우기";
+  $("bMove").disabled = !sel || !!held;
+  $("bStep").disabled = !items.some((it) => it.step === step);
+  $("bStep").textContent = `${step + 1}단계 · 다음 ▸`;
+  if (target) {
+    if (![...$("bColor").options].some((o) => +o.value === target.color)) $("bColor").add(new Option(colorName(target.color), target.color));
+    $("bColor").value = target.color;
+  }
+  const left = held && !held.from ? leftOf(held.part, held.color) : null;
+  $("bHint").classList.toggle("warn", left !== null && left <= 0);
+  $("bHint").textContent = held
+    ? (left === null ? "옮길 곳을 누르세요. Esc: 제자리로"
+      : left > 0 ? `${held.part} ${colorName(held.color)} · 남은 ${left}개. 놓을 곳을 누르세요. R: 돌리기, Esc: 내려놓기`
+        : `${held.part} ${colorName(held.color)} · 내 부품에 남은 것이 없어요. 그래도 놓을 수는 있어요.`)
+    : sel ? "끌거나 방향키로 옮기고 PageUp/PageDown으로 높이를 바꿔요. R: 돌리기, Ctrl+D: 하나 더, Delete: 지우기"
+      : build.message || "왼쪽 부품을 누르고 화면에서 놓을 곳을 누르세요. 놓은 부품을 누르면 고칠 수 있어요.";
+}
+
+// ── 고른 부품 표시
+
+let selBox = null;
+function showSelection(it) {
+  if (selBox) { scene.remove(selBox); selBox.geometry.dispose(); selBox.material.dispose(); selBox = null; }
+  if (build) build.sel = it;
+  const box = it && boxOf(it);
+  if (!box) return;
+  const world = new THREE.Box3().setFromPoints([toWorld(box.min), toWorld(box.max)]).expandByScalar(1);
+  selBox = new THREE.Box3Helper(world, 0x4fc1ff);
+  scene.add(selBox);
+}
+
+function select(it) {
+  build.message = "";
+  showSelection(it);
+  renderBuildBar();
+}
+
+// ── 들고 있는 부품
+
+function dropHeld() {
+  const { ghost, held } = build;
+  if (ghost) {
+    scene.remove(ghost.root);
+    ghost.materials.forEach((m) => m.dispose());
+  }
+  if (held?.from) model.children.forEach((h) => { h.visible = true; });
+  build.held = build.ghost = null;
+}
+
+function cancelHeld() {
+  const from = build.held?.from ?? null;
+  dropHeld();
+  select(from);
+}
+
+async function hold(part, color, { rot = NO_ROT, from = null } = {}) {
+  const session = build;
+  dropHeld();
+  showSelection(null);
+  part = part.toLowerCase();
+  const held = { part, color, rot, from };
+  build.held = held;
+  build.message = "";
+  renderBuildBar();
+  if (from) model.children.forEach((h) => { h.visible = h.userData.item !== from; });
+  let template;
+  try {
+    const info = await getPartInfo(part);
+    if (info.movedTo) held.part = info.movedTo.toLowerCase();
+    const shape = await loadShape(held.part);
+    if (shape.missing) throw new Error("LDraw 라이브러리에 없는 부품이에요");
+    template = await loadTemplate(held.part, color);
+  } catch (err) {
+    if (build !== session || build.held !== held) return;
+    dropHeld();
+    build.message = `${part}: ${err.message || err}`;
+    return renderBuildBar();
+  }
+  if (build !== session || build.held !== held) return;
+
+  // 반투명하게 보이는 사본. 겹치면 빨갛게 한다.
+  const root = new THREE.Group();
+  root.rotation.x = Math.PI;
+  const holder = placeholder(template, { ...held, pos: [0, 0, 0] });
+  const materials = [];
+  holder.traverse((o) => {
+    if (o.isLineSegments) o.visible = false;
+    if (!o.isMesh) return;
+    const ghosted = [o.material].flat().map((m) => {
+      const c = m.clone();
+      c.transparent = true;
+      c.opacity = 0.65;
+      materials.push(c);
+      return c;
+    });
+    o.material = Array.isArray(o.material) ? ghosted : ghosted[0];
+  });
+  root.add(holder);
+  root.visible = false;
+  scene.add(root);
+  build.ghost = { root, holder, materials, item: null };
+  renderBuildBar();
+  aim();
+}
+
+// ── 놓을 자리 정하기
+
+const raycaster = new THREE.Raycaster();
+let pointer = null; // 마지막 마우스 자리(NDC)
+
+function setPointer(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  pointer = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+}
+
+// 마우스가 가리키는 부품과 그 점·면 방향(LDU). 옮기는 중인 부품은 없는 것으로 친다.
+function pick() {
+  if (!pointer) return null;
+  camera.updateMatrixWorld();
+  raycaster.setFromCamera(pointer, camera);
+  const meshes = [];
+  for (const h of model.children) if (h.visible) h.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  if (!hit) return null;
+  const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
+  if (normal.dot(raycaster.ray.direction) > 0) normal.negate();
+  let o = hit.object;
+  while (!o.userData.item) o = o.parent;
+  return { item: o.userData.item, point: toLdu(hit.point), normal: toLdu(normal) };
+}
+
+// 한 축에서 상자 가운데를 스터드 칸(phase 에서 20 간격)에 맞춘다. 스터드 폭이 아닌 부품은 10 간격으로.
+function snapAxis(center, size, phase) {
+  const n = Math.round(size / STUD);
+  if (n >= 1 && Math.abs(size - n * STUD) < 1.5) return phase + STUD * Math.round((center - (n * STUD) / 2 - phase) / STUD) + (n * STUD) / 2;
+  return phase + 10 * Math.round((center - phase) / 10);
+}
+
+const boxAt = (box, center, bottom) => {
+  const size = box.getSize(new THREE.Vector3());
+  return new THREE.Box3(
+    new THREE.Vector3(center.x - size.x / 2, bottom - size.y, center.z - size.z / 2),
+    new THREE.Vector3(center.x + size.x / 2, bottom, center.z + size.z / 2));
+};
+
+const overlapXZ = (a, b) => ["x", "z"].every((k) => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > 3);
+
+function findSpot(held) {
+  const box = boxOf({ ...held, pos: [0, 0, 0] });
+  const size = box.getSize(new THREE.Vector3());
+  const others = build.items.filter((it) => it !== held.from);
+  const boxes = others.map(boxOf).filter(Boolean);
+  const hit = pick();
+  let point, phase = { x: 0, z: 0 }, bottom = build.ground, drop = false, hang = false;
+
+  if (hit) {
+    const target = boxOf(hit.item);
+    point = hit.point.clone();
+    phase = { x: target.min.x, z: target.min.z };
+    const m = mat4(hit.item.rot, hit.item.pos);
+    const studs = shapes.get(hit.item.part).studs
+      .map((s) => ({ p: s.p.clone().applyMatrix4(m), up: s.up.clone().transformDirection(m) }))
+      .filter((s) => s.up.y < -0.9 && Math.hypot(s.p.x - point.x, s.p.z - point.z) < 15 && Math.abs(s.p.y - point.y) < 6)
+      .sort((a, b) => a.p.distanceToSquared(point) - b.p.distanceToSquared(point));
+    if (studs.length) {
+      phase = { x: studs[0].p.x - STUD / 2, z: studs[0].p.z - STUD / 2 };
+      bottom = studs[0].p.y;
+    } else if (hit.normal.y < -0.9) bottom = point.y;
+    else if (hit.normal.y > 0.9) { bottom = target.max.y + size.y; hang = true; }
+    else {
+      // 옆면: 그 옆으로 밀어내고, 그 부품 바닥부터 아래로 떨어뜨린다.
+      const k = Math.abs(hit.normal.x) > Math.abs(hit.normal.z) ? "x" : "z";
+      const side = Math.sign(hit.normal[k]);
+      point[k] = (side > 0 ? target.max[k] : target.min[k]) + side * (size[k] / 2);
+      bottom = target.max.y;
+      drop = true;
+    }
+  } else {
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), build.ground);
+    const world = pointer && raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!world || world.distanceTo(controls.target) > 4000) return null;
+    point = toLdu(world);
+  }
+
+  const center = { x: snapAxis(point.x, size.x, phase.x), z: snapAxis(point.z, size.z, phase.z) };
+  let at = boxAt(box, center, bottom);
+  if (drop) {
+    const below = boxes.filter((b) => overlapXZ(b, at) && b.min.y >= bottom - 1).map((b) => b.min.y);
+    at = boxAt(box, center, Math.min(build.ground, ...below));
+  }
+  // 다른 부품과 겹치면 그 위로 올린다. 아랫면에 매다는 것은 그대로 둔다(겹치면 빨갛게 보인다).
+  for (let i = 0; !hang && i < boxes.length; i++) {
+    const blocker = boxes.find((b) => collide(b, at));
+    if (!blocker) break;
+    at = boxAt(box, center, blocker.min.y);
+  }
+  const pos = [at.min.x - box.min.x, at.max.y - box.max.y, at.min.z - box.min.z];
+  return { pos, bad: boxes.some((b) => collide(b, at)) };
+}
+
+// 마우스 자리에 맞춰 들고 있는 부품을 옮겨 그린다.
+function aim() {
+  const { held, ghost } = build;
+  if (!held || !ghost) return;
+  const spot = findSpot(held);
+  ghost.root.visible = !!spot;
+  ghost.item = spot && { part: held.part, color: held.color, rot: held.rot, pos: spot.pos };
+  if (!spot) return;
+  ghost.holder.matrix.copy(mat4(held.rot, spot.pos));
+  ghost.root.updateMatrixWorld(true);
+  for (const m of ghost.materials) {
+    m.emissive?.set(spot.bad ? 0xff0000 : 0x000000);
+    if ("emissiveIntensity" in m) m.emissiveIntensity = spot.bad ? 0.6 : 0;
+  }
+}
+
+function place() {
+  const { held, ghost } = build;
+  if (!ghost?.item) return;
+  const { from } = held;
+  if (from) {
+    const moved = { ...ghost.item, step: from.step };
+    dropHeld();
+    return commit(build.items.map((it) => (it === from ? moved : it)), { sel: moved });
+  }
+  const it = { ...ghost.item, step: build.step };
+  const last = leftOf(it.part, it.color) === 1; // 마지막 하나를 놓으면 손을 비운다
+  // 단계 순서를 지킨다(앞 단계로 돌아가 놓는 일은 없으므로 맨 뒤에 넣으면 된다).
+  if (last) dropHeld();
+  if (last) build.message = `${it.part} ${colorName(it.color)}을(를) 모두 썼어요. 다음 부품을 고르세요.`;
+  ghost.root.visible = false;
+  ghost.item = null;
+  return commit([...build.items, it]).then(() => { if (build) aim(); });
+}
+
+// ── 고른 부품 고치기
+
+const replaceSelected = (it) => commit(build.items.map((x) => (x === build.sel ? it : x)), { sel: it });
+
+function turn(by) {
+  const { held, sel } = build;
+  if (held) {
+    held.rot = mul3(by, held.rot);
+    return aim();
+  }
+  if (!sel) return;
+  const before = boxOf(sel);
+  const next = { ...sel, rot: mul3(by, sel.rot) };
+  const after = boxOf(next);
+  if (!before || !after) return;
+  // 제자리에서 돌리되 스터드 칸과 바닥 높이는 지킨다.
+  const c = before.getCenter(new THREE.Vector3()), size = after.getSize(new THREE.Vector3());
+  const at = boxAt(after, { x: snapAxis(c.x, size.x, before.min.x), z: snapAxis(c.z, size.z, before.min.z) }, before.max.y);
+  next.pos = [sel.pos[0] + at.min.x - after.min.x, sel.pos[1] + at.max.y - after.max.y, sel.pos[2] + at.min.z - after.min.z];
+  replaceSelected(next);
+}
+
+function nudge(dx, dy, dz) {
+  const { sel } = build;
+  if (sel) replaceSelected({ ...sel, pos: [sel.pos[0] + dx, sel.pos[1] + dy, sel.pos[2] + dz] });
+}
+
+// 화면에서 보이는 방향대로: 카메라가 보는 쪽에서 가장 가까운 축으로 옮긴다.
+function nudgeOnScreen(right, forward, size) {
+  const look = toLdu(controls.target.clone().sub(camera.position));
+  const f = Math.abs(look.x) > Math.abs(look.z) ? [Math.sign(look.x), 0] : [0, Math.sign(look.z) || 1];
+  const r = [f[1], -f[0]]; // LDU 는 위에서 볼 때 z 가 앞(화면 아래)이라 오른쪽이 이렇게 된다
+  nudge((r[0] * right + f[0] * forward) * size, 0, (r[1] * right + f[1] * forward) * size);
+}
+
+function removeSelected() {
+  if (build.held) return cancelHeld();
+  if (build.sel) commit(build.items.filter((it) => it !== build.sel));
+}
+
+function recolor(color) {
+  const { held, sel } = build;
+  if (held) return hold(held.part, color, held);
+  if (sel) replaceSelected({ ...sel, color });
+}
+
+// ── 마우스: 누르면 놓기·고르기, 고른 부품을 끌면 옮기기, 그 밖에 끌면 화면 돌리기
+
+let press = null;
+let aimFrame = 0;
+
+// 화면 돌리기(OrbitControls)보다 먼저 받아야 고른 부품을 끌 때 화면이 같이 돌지 않는다.
+wrap.addEventListener("pointerdown", (e) => {
+  if (!build || e.button !== 0 || e.target !== renderer.domElement) return;
+  document.activeElement?.blur(); // 목록에 남은 초점 때문에 Delete 가 내 부품을 지우지 않게
+  setPointer(e);
+  press = { x: e.clientX, y: e.clientY, moved: false, grab: !build.held && !!build.sel && pick()?.item === build.sel };
+  if (press.grab) controls.enabled = false;
+}, true);
+
+window.addEventListener("pointermove", (e) => {
+  if (!build) return;
+  if (!press && e.target !== renderer.domElement) return;
+  setPointer(e);
+  if (press && !press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) {
+    press.moved = true;
+    if (press.grab) hold(build.sel.part, build.sel.color, { rot: build.sel.rot, from: build.sel });
+  }
+  if (!aimFrame) aimFrame = requestAnimationFrame(() => { aimFrame = 0; if (build) aim(); });
+});
+
+window.addEventListener("pointerup", (e) => {
+  const p = press;
+  press = null;
+  controls.enabled = true;
+  if (!build || !p || e.button !== 0) return;
+  setPointer(e);
+  if (p.grab && p.moved) {
+    aim();
+    if (build.ghost?.item) place();
+    else cancelHeld();
+  } else if (!p.moved) {
+    if (build.held) { aim(); place(); }
+    else select(pick()?.item ?? null);
+  }
+});
+window.addEventListener("pointercancel", () => {
+  if (build && press?.grab && build.held) cancelHeld();
+  press = null;
+  controls.enabled = true;
+});
+
+// ── 단추와 키
+
+const moveSelected = () => { if (build.sel) hold(build.sel.part, build.sel.color, { rot: build.sel.rot, from: build.sel }); };
+const nextStep = () => { if (build.items.some((it) => it.step === build.step)) { build.step++; renderBuildBar(); } };
+
+$("buildBtn").addEventListener("click", () => startBuild());
+$("bDone").addEventListener("click", finishBuild);
+$("bUndo").addEventListener("click", () => stepHistory(build.undo, build.redo));
+$("bRedo").addEventListener("click", () => stepHistory(build.redo, build.undo));
+$("bTurn").addEventListener("click", () => turn(TURN_Y));
+$("bTip").addEventListener("click", () => turn(TURN_X));
+$("bMove").addEventListener("click", moveSelected);
+$("bDel").addEventListener("click", removeSelected);
+$("bStep").addEventListener("click", nextStep);
+$("bColor").addEventListener("change", () => { recolor(+$("bColor").value); $("bColor").blur(); });
+$("bTitle").addEventListener("change", () => {
+  const title = $("bTitle").value.replace(/\s+/g, " ").trim();
+  if (!title) { $("bTitle").value = build.design.title; return; }
+  build.design.title = title;
+  saveBuild();
+  renderOut();
+});
+$("bTitle").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) $("bTitle").blur(); });
+
+document.addEventListener("keydown", (e) => {
+  if (!build || booklet || e.defaultPrevented || e.target.matches("input, textarea, select")) return;
+  const act = buildKey(e);
+  if (!act) return;
+  e.preventDefault();
+  act();
+});
+
+// 한글 입력 상태에서도 되게 글자 키는 e.code 로 본다.
+function buildKey(e) {
+  const size = e.ctrlKey ? 1 : e.shiftKey ? STUD / 2 : STUD;
+  const rise = e.ctrlKey ? 1 : PLATE;
+  if (e.ctrlKey) {
+    if (e.code === "KeyZ") return () => (e.shiftKey ? stepHistory(build.redo, build.undo) : stepHistory(build.undo, build.redo));
+    if (e.code === "KeyY") return () => stepHistory(build.redo, build.undo);
+    if (e.code === "KeyD") return () => build.sel && hold(build.sel.part, build.sel.color, { rot: build.sel.rot });
+  } else {
+    if (e.code === "KeyR") return () => turn(TURN_Y);
+    if (e.code === "KeyT") return () => turn(TURN_X);
+    if (e.code === "KeyM") return moveSelected;
+  }
+  return {
+    Escape: () => (build.held ? cancelHeld() : select(null)),
+    Delete: removeSelected,
+    ArrowLeft: () => nudgeOnScreen(-1, 0, size),
+    ArrowRight: () => nudgeOnScreen(1, 0, size),
+    ArrowUp: () => nudgeOnScreen(0, 1, size),
+    ArrowDown: () => nudgeOnScreen(0, -1, size),
+    PageUp: () => nudge(0, -rise, 0),
+    PageDown: () => nudge(0, rise, 0),
+  }[e.key];
+}
+
 // ───────────────────────── 오른쪽 칸 그리기
 
 const KIND_LABEL = { ideas: "아이디어를 고르는 중", design: "설계하는 중", fix: "고치는 중" };
@@ -1712,9 +2378,10 @@ function renderOut() {
       ${current.groupName ? `<div class="muted">🧩 그룹 ${esc(current.groupName)}의 부품으로</div>` : ""}
       ${current.explanation ? `<p>${esc(current.explanation)}</p>` : ""}
       ${renderCheck()}
-      <textarea id="fixReq" placeholder="더 바꾸고 싶은 점 (예: 지붕을 더 높게, 바퀴 추가)"></textarea>
+      ${current.sessionId ? `<textarea id="fixReq" placeholder="더 바꾸고 싶은 점 (예: 지붕을 더 높게, 바퀴 추가)"></textarea>` : ""}
       <div class="row">
-        <button class="primary" id="fixBtn" ${busy || !current.sessionId ? "disabled" : ""}>${check?.problems.length ? "문제 고쳐 달라고 하기" : "이대로 고쳐 달라고 하기"}</button>
+        ${current.sessionId ? `<button class="primary" id="fixBtn" ${busy ? "disabled" : ""}>${check?.problems.length ? "문제 고쳐 달라고 하기" : "이대로 고쳐 달라고 하기"}</button>` : ""}
+        ${build ? "" : `<button id="editBtn" title="${current.sessionId ? "사본을 만들어 부품을 직접 옮기고 더한다(원본은 그대로)" : "부품을 직접 옮기고 더한다"}">🧱 직접 고치기</button>`}
         <button id="bookBtn" class="primary" title="단계마다 넣을 부품과 모습을 그린 조립 설명서(PDF로 저장·인쇄)">📘 조립 설명서</button>
         <button id="mpdBtn" title="부품까지 한 파일에 담아 휴대폰(키즈 한글)에서도 3D로 볼 수 있게">휴대폰용 도면 저장</button>
         <button id="ldrBtn">.ldr 저장</button>
@@ -1736,7 +2403,8 @@ function renderOut() {
       <b>아이디어 추천</b>: 가진 부품으로 만들 수 있는 것을 몇 가지 골라 줘요.<br/>
       <b>바로 설계</b>: 적은 것(또는 알아서 고른 것)을 LDraw 모델로 설계해 3D로 그려요.<br/>
       설계는 가진 부품 개수와 겹침을 검사하고, 문제가 있으면 다시 고쳐 달라고 할 수 있어요.<br/>
-      Ctrl+Enter: 바로 설계</div>`;
+      Ctrl+Enter: 바로 설계<br/>
+      <b>🧱 직접 조립</b>(3D 화면 아래): 부품을 골라 내 손으로 쌓아요.</div>`;
   }
 
   // 고치기 입력칸에 쓰던 글은 다시 그려도 남긴다.
@@ -1800,7 +2468,9 @@ $("out").addEventListener("click", (e) => {
     if (library !== "ready") { lastError = "설명서를 만들려면 부품 라이브러리가 필요해요."; return renderOut(); }
     return openBooklet(current);
   }
+  if (e.target.id === "editBtn" && current) return startBuild(current);
   if (e.target.id === "delBtn" && current) {
+    if (build) endBuild();
     designs = designs.filter((d) => d !== current);
     current = null;
     check = null;
