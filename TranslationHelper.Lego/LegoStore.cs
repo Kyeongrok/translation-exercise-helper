@@ -44,6 +44,13 @@ public sealed class LegoDesign
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? GroupKeys { get; set; }
+
+    /// <summary>휴대폰이 부탁한 설계면 그 목록 이름과 부품. 검사할 때 내 부품 대신 이 부품을 가진 것으로 본다.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PhoneList { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<InventoryItem>? PhoneParts { get; set; }
 }
 
 /// <summary>레고 화면의 저장 데이터. %AppData%\TranslationHelper\lego.json.</summary>

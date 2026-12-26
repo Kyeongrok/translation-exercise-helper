@@ -21,6 +21,8 @@ public sealed record LegoAsk(
 ///                         phone-inventory {from, items:[{part, name, color, qty}]}, pack {requestId, id}
 ///   화면 → 호스트(추가): phone {on} — 휴대폰(키즈 한글)과 주고받는 서버를 켜고 끈다,
 ///                         packed {requestId, content, error} — pack 에 대한 답(휴대폰용 도면 본문)
+///   휴대폰의 부탁: 호스트 → 화면 phone-ask {id, kind, title, request, from, items}, phone-cancel {id}
+///                  화면 → 호스트 phone-asked {id, ideas, designId, problems, error}
 /// </summary>
 public sealed class LegoPane : WebPane
 {
@@ -85,6 +87,23 @@ public sealed class LegoPane : WebPane
         items = items.Select(i => new { part = i.Part, name = i.Name, color = i.Color, qty = i.Qty }),
     });
 
+    /// <summary>휴대폰이 부탁한 추천·설계를 화면에 넘긴다. 답은 <see cref="PhoneAsked"/>.</summary>
+    public void PhoneAsk(PhoneAsk ask) => Post(new
+    {
+        type = "phone-ask",
+        id = ask.Id,
+        kind = ask.Kind,
+        title = ask.Title,
+        request = ask.Request,
+        from = ask.From,
+        items = ask.Items.Select(i => new { part = i.Part, color = i.Color, qty = i.Qty }),
+    });
+
+    public void PhoneCancel(string id) => Post(new { type = "phone-cancel", id });
+
+    /// <summary>휴대폰의 부탁이 끝났다: 부탁 id, 결과.</summary>
+    public event Action<string, PhoneAskResult>? PhoneAsked;
+
     /// <summary>설계 하나를 휴대폰용 도면으로 만들어 달라고 한다. 답은 <see cref="Packed"/>.</summary>
     public void Pack(string requestId, string id) => Post(new { type = "pack", requestId, id });
 
@@ -144,6 +163,15 @@ public sealed class LegoPane : WebPane
             case "packed":
                 Packed?.Invoke(Str(message, "requestId"),
                     message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String ? content.GetString() : null);
+                break;
+            case "phone-asked":
+                var error = Str(message, "error");
+                PhoneAsked?.Invoke(Str(message, "id"), error.Length > 0
+                    ? new PhoneAskResult("error", Error: error)
+                    : new PhoneAskResult("done",
+                        message.TryGetProperty("ideas", out var ideas) ? ideas.Deserialize<List<PhoneIdea>>(Json) : null,
+                        Str(message, "designId") is { Length: > 0 } designId ? designId : null,
+                        message.TryGetProperty("problems", out var count) && count.ValueKind == JsonValueKind.Number ? count.GetInt32() : null));
                 break;
             case "export-model":
                 ExportRequested?.Invoke(Str(message, "fileName"), Str(message, "content"));

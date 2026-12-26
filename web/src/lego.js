@@ -2,6 +2,8 @@
 //   호스트 → 화면: init {inventory, designs, library}, library {state, progress, error},
 //                   claude-start {kind}, delta {text}, claude-done {kind, text, sessionId, error, cancelled}
 //   화면 → 호스트: ready, save-inventory {items}, save-designs {designs}, download-library, ask {...}, cancel
+//   휴대폰의 부탁: 호스트 → 화면 phone-ask {id, kind, title, request, from, items}, phone-cancel {id}
+//                  화면 → 호스트 phone-asked {id, ideas, designId, problems, error}
 // 부품 파일과 색 정의는 호스트가 /ldraw/ 아래로 내준다(LDraw 공식 라이브러리 zip).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -792,7 +794,7 @@ function renderPhone(msg = phoneState) {
   if (phoneOn) {
     const addrs = (msg.addresses || []).map((a) => `<b>${esc(a)}</b>`).join(" 또는 ") || "(이 컴퓨터 주소를 찾지 못했어요)";
     html =
-      `키즈 한글 → 내 레고에서\n · 🏗 도면 → <b>💻 컴퓨터에서 받기</b>: 여기 설계를 받아 가요\n · 목록 → <b>💻 컴퓨터로 보내기</b>: 그 목록을 내 부품으로 보내요\n` +
+      `키즈 한글 → 내 레고에서\n · 🏗 도면 → <b>💻 컴퓨터에서 받기</b>: 여기 설계를 받아 가요\n · 목록 → <b>💻 컴퓨터로 보내기</b>: 그 목록을 내 부품으로 보내요\n · 목록 → <b>✨ Claude에게 부탁하기</b>: 그 목록의 부품으로 추천·설계를 부탁해요(여기 로그인된 Claude를 써요)\n` +
       `같은 Wi-Fi면 저절로 찾아요. 못 찾으면 주소 ${addrs} 를 적으세요.` +
       (msg.sent ? `\n✅ 휴대폰이 「${esc(msg.sent)}」 설계를 받아 갔어요.` : "");
   }
@@ -834,6 +836,28 @@ async function packForPhone({ requestId, id }) {
   } catch (err) {
     post({ type: "packed", requestId, content: null, error: String(err?.message || err) });
   }
+}
+
+// 휴대폰이 Claude 에게 추천·설계를 부탁했다. 내 부품은 건드리지 않고, 보내온 목록의 부품으로만 부탁한다.
+function askFromPhone(msg) {
+  const fail = (error) => post({ type: "phone-asked", id: msg.id, error });
+  if (busy) return fail("컴퓨터의 Claude가 다른 일을 하는 중이에요. 조금 뒤에 다시 부탁해 주세요.");
+  if (library !== "ready") return fail("컴퓨터의 「레고 추천」에서 부품 라이브러리를 먼저 내려받아 주세요.");
+  const parts = [];
+  for (const it of msg.items || []) {
+    const part = String(it.part).trim().toLowerCase().replace(/\.dat$/, "");
+    const color = resolveColor(it.color) ?? 71; // 색을 모르면 회색
+    const same = parts.find((p) => p.part === part && p.color === color);
+    if (same) same.qty += it.qty;
+    else parts.push({ part, color, qty: it.qty });
+  }
+  ask(msg.kind, { title: msg.title, request: msg.request, phone: { id: msg.id, from: msg.from, parts } });
+}
+
+function cancelFromPhone(id) {
+  if (busy?.phone?.id !== id) return;
+  busy.cancelled = true; // 아직 호스트에 넘기기 전이면 ask 가 보고 멈춘다.
+  post({ type: "cancel" });
 }
 
 // ───────────────────────── 부품 목록(카탈로그)
@@ -1141,9 +1165,9 @@ async function libraryReady() {
 
 // ───────────────────────── Claude 요청
 
-async function partsForPrompt() {
+async function partsForPrompt(items = activeItems()) {
   const out = [];
-  for (const it of activeItems()) {
+  for (const it of items) {
     const info = library === "ready" ? await getPartInfo(it.part) : {};
     out.push({
       part: it.part,
@@ -1158,26 +1182,40 @@ async function partsForPrompt() {
   return out;
 }
 
-async function ask(kind, { title = "", request = "", design = null, problems = [] } = {}) {
+async function ask(kind, { title = "", request = "", design = null, problems = [], phone = null } = {}) {
   if (busy) return;
-  if (!activeItems().length && kind !== "fix") {
+  if (!phone && !activeItems().length && kind !== "fix") {
     lastError = activeGroup ? "고른 그룹에 부품이 없어요. 체크해서 넣어 주세요." : "먼저 왼쪽에 가진 부품을 넣어 주세요.";
     renderOut();
     return;
   }
   lastError = "";
-  const g = kind === "fix" ? null : groupById(activeGroup);
-  busy = { kind, title, request, text: "", designId: design?.id ?? null, started: Date.now(),
-    group: g ? { name: g.name, keys: groupItems(g).map(itemKey) } : null };
-  if (kind === "ideas") ideas = [];
+  const g = kind === "fix" || phone ? null : groupById(activeGroup);
+  const job = busy = { kind, title, request, text: "", designId: design?.id ?? null, started: Date.now(),
+    group: g ? { name: g.name, keys: groupItems(g).map(itemKey) } : null, phone };
+  if (kind === "ideas" && !phone) ideas = [];
   renderOut();
+  let parts = [];
+  if (phone) {
+    try {
+      // 휴대폰의 번호는 Rebrickable 번호라 LDraw 에 없는 것이 있다. 그릴 수 없으니 빼고 부탁한다.
+      const known = [];
+      for (const it of phone.parts) if (!(await getPartInfo(it.part)).missing) known.push(it);
+      phone.parts = known;
+      parts = await partsForPrompt(known);
+    } catch (err) {
+      return onDone({ error: `부품 정보를 읽지 못했어요: ${err.message || err}` });
+    }
+    if (job.cancelled) return onDone({ cancelled: true });
+    if (!parts.length) return onDone({ error: "컴퓨터가 아는 부품이 목록에 없어요." });
+  } else if (kind !== "fix") parts = await partsForPrompt();
   post({
     type: "ask",
     kind,
     title,
     request,
     sessionId: design?.sessionId ?? "",
-    parts: kind === "fix" ? [] : await partsForPrompt(),
+    parts,
     problems,
   });
 }
@@ -1206,17 +1244,22 @@ function onDone(msg) {
   const job = busy;
   busy = null;
   if (!job) return renderOut();
-  if (msg.cancelled) { lastError = "중지했어요."; return renderOut(); }
-  if (msg.error) { lastError = msg.error; return renderOut(); }
+  const tellPhone = (result) => { if (job.phone) post({ type: "phone-asked", id: job.phone.id, ...result }); };
+  if (msg.cancelled) { lastError = "중지했어요."; tellPhone({ error: "그만두었어요." }); return renderOut(); }
+  if (msg.error) { lastError = msg.error; tellPhone({ error: `컴퓨터의 Claude가 답하지 못했어요.\n${msg.error}` }); return renderOut(); }
   const text = msg.text || job.text;
 
   if (job.kind === "ideas") {
     const block = extractBlock(text, ["json"]);
     try {
       const raw = block ? block.body : text.slice(text.indexOf("["), text.lastIndexOf("]") + 1);
-      ideas = JSON.parse(raw).filter((i) => i && i.title);
-      if (!ideas.length) throw new Error("빈 목록");
+      const list = JSON.parse(raw).filter((i) => i && i.title);
+      if (!list.length) throw new Error("빈 목록");
+      // 휴대폰 목록으로 받은 추천은 내 부품과 상관없으니 휴대폰에만 보여 준다.
+      if (job.phone) tellPhone({ ideas: list.map((i) => ({ title: String(i.title), description: String(i.description ?? ""), difficulty: String(i.difficulty ?? "") })) });
+      else ideas = list;
     } catch {
+      tellPhone({ error: "Claude의 추천을 읽지 못했어요. 다시 부탁해 주세요." });
       lastError = "추천 목록을 읽지 못했어요. 다시 해 보세요.\n\n" + text;
     }
     return renderOut();
@@ -1225,6 +1268,7 @@ function onDone(msg) {
   const block = extractBlock(text, ["ldraw", "ldr"]);
   if (!block || !/^\s*1\s/m.test(block.body)) {
     lastError = "답에서 LDraw 모델을 찾지 못했어요.\n\n" + text;
+    tellPhone({ error: "Claude가 도면을 그리지 못했어요. 다시 부탁해 주세요." });
     return renderOut();
   }
   const ldraw = block.body.trim() + "\n";
@@ -1252,11 +1296,18 @@ function onDone(msg) {
     sessionId: msg.sessionId || "",
     createdAt: new Date().toISOString(),
     ...(job.group ? { groupName: job.group.name, groupKeys: job.group.keys } : {}),
+    ...(job.phone ? { phoneList: job.phone.from, phoneParts: job.phone.parts } : {}),
   };
   designs.unshift(design);
   saveDesigns();
-  if (build) renderOut();
-  else showDesign(design);
+  // 조립 중이면 화면을 뺏지 않는다. 검사를 하지 않으니 휴대폰에는 문제 수를 모른다고 알린다.
+  if (build) {
+    renderOut();
+    tellPhone({ designId: design.id, problems: null });
+    return;
+  }
+  // 검사까지 끝난 뒤에 알려야 문제가 몇 개인지 같이 말해 줄 수 있다.
+  showDesign(design).finally(() => tellPhone({ designId: design.id, problems: current === design ? check?.problems.length ?? null : null }));
 }
 
 function saveDesigns() {
@@ -1352,7 +1403,8 @@ function buildCheck(lines, missing, overlaps) {
   const have = new Map();
   // 그룹으로 만든 설계는 그 그룹 부품만 가진 것으로 본다.
   const only = current?.groupKeys ? new Set(current.groupKeys) : null;
-  for (const it of inventory) {
+  // 휴대폰이 부탁한 설계는 그때 보내온 부품을 가진 것으로 본다.
+  for (const it of current?.phoneParts ?? inventory) {
     const key = `${it.part.toLowerCase()}|${it.color}`;
     if (only && !only.has(key)) continue;
     have.set(key, (have.get(key) || 0) + it.qty);
@@ -2355,7 +2407,7 @@ function renderOut() {
   let html = "";
 
   if (busy) {
-    html += `<div class="card"><div class="title">${KIND_LABEL[busy.kind]}… <span class="tag">${esc(busy.title || busy.request || "")}</span> <span class="tag" id="elapsed"></span></div>
+    html += `<div class="card"><div class="title">${busy.phone ? "📱 휴대폰의 부탁: " : ""}${KIND_LABEL[busy.kind]}… <span class="tag">${esc(busy.title || busy.request || "")}</span> <span class="tag" id="elapsed"></span></div>
       <div class="muted" style="font-size:12px">Claude가 먼저 생각한 뒤 쓰기 시작해요. 설계는 몇 분 걸릴 수 있어요.</div>
       <div id="stream" class="cursor">${esc(busy.text)}</div></div>`;
   }
@@ -2376,6 +2428,7 @@ function renderOut() {
     html += `<h3>지금 보는 설계</h3><div class="card">
       <div class="title">${esc(current.title)}</div>
       ${current.groupName ? `<div class="muted">🧩 그룹 ${esc(current.groupName)}의 부품으로</div>` : ""}
+      ${current.phoneList ? `<div class="muted">📱 휴대폰 「${esc(current.phoneList)}」의 부품으로</div>` : ""}
       ${current.explanation ? `<p>${esc(current.explanation)}</p>` : ""}
       ${renderCheck()}
       ${current.sessionId ? `<textarea id="fixReq" placeholder="더 바꾸고 싶은 점 (예: 지붕을 더 높게, 바퀴 추가)"></textarea>` : ""}
@@ -2522,6 +2575,12 @@ webview?.addEventListener("message", (e) => {
     case "phone-inventory":
       phoneInbox = { from: msg.from, items: msg.items || [] };
       renderPhone();
+      break;
+    case "phone-ask":
+      askFromPhone(msg);
+      break;
+    case "phone-cancel":
+      cancelFromPhone(msg.id);
       break;
     case "pack":
       packForPhone(msg);

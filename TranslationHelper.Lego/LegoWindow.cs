@@ -30,6 +30,9 @@ public sealed class LegoWindow : HelperWindow
         _phone.DesignServed += title => Dispatcher.BeginInvoke(() =>
             pane.Phone(_phone.IsRunning, LegoPhoneServer.LocalAddresses(), sent: title));
         _phone.InventoryReceived += (from, items) => Dispatcher.BeginInvoke(() => pane.PhoneInventory(from, items));
+        _phone.AskReceived += ask => Dispatcher.BeginInvoke(() => pane.PhoneAsk(ask));
+        _phone.AskCancelled += id => Dispatcher.BeginInvoke(() => pane.PhoneCancel(id));
+        pane.PhoneAsked += _phone.FinishAsk;
         pane.Packed += (requestId, content) =>
         {
             if (_packing.Remove(requestId, out var waiting))
